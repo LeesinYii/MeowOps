@@ -237,6 +237,7 @@ var TraditionalMessages = Messages{
 	SystemToolsFailed:             "讀取失敗",
 	SystemToolsActionFailed:       "操作失敗",
 	SystemToolsAdminRequired:      "需要管理員權限，請以管理員身份執行 Motty 後重試",
+	SystemToolsServiceProtected:   "服務拒絕修改，可能受自身保護或系統策略限制",
 	SystemToolsProcessCountFmt:    "%d 個處理程序",
 	SystemToolsConnectionCountFmt: "%d 個連線",
 	SystemToolsLockCountFmt:       "檢查了 %d 個檔案，%d 個處理程序佔用",

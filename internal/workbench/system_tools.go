@@ -1731,7 +1731,10 @@ func (state *State) startSystemToolServiceAction(kind, name, mode string) {
 	invalidate := state.options.Invalidate
 	results := tools.serviceResults
 	failed := state.messages.SystemToolsActionFailed
-	adminRequired := state.messages.SystemToolsAdminRequired
+	adminMessage := state.messages.SystemToolsAdminRequired
+	if systemtools.IsElevated() {
+		adminMessage = state.messages.SystemToolsServiceProtected
+	}
 	go func() {
 		var err error
 		switch kind {
@@ -1747,7 +1750,7 @@ func (state *State) startSystemToolServiceAction(kind, name, mode string) {
 		message := ""
 		if err != nil {
 			if err == systemtools.ErrServiceAccessDenied {
-				message = fmt.Sprintf("%s: %s", failed, adminRequired)
+				message = fmt.Sprintf("%s: %s", failed, adminMessage)
 			} else {
 				message = fmt.Sprintf("%s: %v", failed, err)
 			}

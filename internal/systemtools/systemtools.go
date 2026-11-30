@@ -16,6 +16,9 @@ var ErrUnsupported = errors.New("system tools are Windows-only")
 // the process is not elevated or the service protects its own configuration.
 var ErrServiceAccessDenied = errors.New("service operation requires administrator permission")
 
+// IsElevated reports whether this process has an elevated Windows token.
+func IsElevated() bool { return isElevated() }
+
 // Process is one row of the process tree.
 type Process struct {
 	PID       uint32

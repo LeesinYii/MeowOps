@@ -6,6 +6,8 @@ package systemtools
 // System tools page is Windows-only, so every other target leaves it out.
 func Supported() bool { return false }
 
+func isElevated() bool { return false }
+
 func Processes() ([]Process, error) { return nil, ErrUnsupported }
 
 func ProcessNames() (map[uint32]string, error) { return nil, ErrUnsupported }

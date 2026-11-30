@@ -237,6 +237,7 @@ var EnglishMessages = Messages{
 	SystemToolsFailed:             "Could not read",
 	SystemToolsActionFailed:       "Action failed",
 	SystemToolsAdminRequired:      "Administrator permission is required; run Motty as administrator and try again",
+	SystemToolsServiceProtected:   "The service refused the change; it may protect its own configuration or be restricted by policy",
 	SystemToolsProcessCountFmt:    "%d processes",
 	SystemToolsConnectionCountFmt: "%d connections",
 	SystemToolsLockCountFmt:       "%d files checked, %d processes hold them",

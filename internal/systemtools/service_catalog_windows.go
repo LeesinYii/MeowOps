@@ -390,3 +390,7 @@ func serviceCatalogInvalidate() {
 	serviceCatalogCache.at = time.Time{}
 	serviceCatalogCache.Unlock()
 }
+
+func isElevated() bool {
+	return windows.GetCurrentProcessToken().IsElevated()
+}

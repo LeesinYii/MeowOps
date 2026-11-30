@@ -164,6 +164,7 @@ type Messages struct {
 	SystemToolsFailed             string
 	SystemToolsActionFailed       string
 	SystemToolsAdminRequired      string
+	SystemToolsServiceProtected   string
 	SystemToolsProcessCountFmt    string
 	SystemToolsConnectionCountFmt string
 	SystemToolsLockCountFmt       string
