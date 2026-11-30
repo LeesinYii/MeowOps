@@ -73,6 +73,19 @@ func TestSystemToolsSecondStageScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	memory, err := systemtools.MemoryInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.applySystemToolsSnapshot(systemToolsSnapshot{kind: systemToolMemory, at: time.Now(), memory: memory})
+	state.Click(hitSystemToolsTabMemory)
+	if err := view.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Screenshot(filepath.Join(dir, "system-tools-memory.png")); err != nil {
+		t.Fatal(err)
+	}
+
 	state.StartPerformanceHistory(t.TempDir())
 	time.Sleep(16 * time.Second)
 	state.Click(hitSystemToolsTabHistory)

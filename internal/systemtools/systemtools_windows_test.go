@@ -401,3 +401,21 @@ func TestStartupToggleRoundTrip(t *testing.T) {
 		t.Fatalf("enable did not take effect: %+v", item)
 	}
 }
+
+func TestMemoryInfoReadsPhysicalModules(t *testing.T) {
+	info, err := MemoryInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Visible == 0 || info.Installed < info.Visible || info.Used > info.Visible {
+		t.Fatalf("memory counters are inconsistent: %+v", info)
+	}
+	if len(info.Modules) == 0 || info.Type == "" || info.Speed == 0 {
+		t.Fatalf("SMBIOS memory devices are missing: %+v", info)
+	}
+	if info.HardwareReserved != info.Installed-info.Visible {
+		t.Fatalf("hardware reservation = %d, want %d", info.HardwareReserved, info.Installed-info.Visible)
+	}
+	t.Logf("installed=%d visible=%d used=%d type=%s speed=%d modules=%d gpu=%s reserved=%d",
+		info.Installed, info.Visible, info.Used, info.Type, info.Speed, len(info.Modules), info.GPUName, info.GPUReserved)
+}

@@ -90,6 +90,7 @@ const (
 	systemToolConnections
 	systemToolServices
 	systemToolStartup
+	systemToolMemory
 	systemToolHistory
 	systemToolTabCount
 )
@@ -147,6 +148,8 @@ func systemToolTabName(tab systemToolTab) string {
 		return "services"
 	case systemToolStartup:
 		return "startup"
+	case systemToolMemory:
+		return "memory"
 	case systemToolHistory:
 		return "history"
 	}
@@ -165,6 +168,8 @@ func systemToolTabFromString(value string) (systemToolTab, bool) {
 		return systemToolServices, true
 	case "startup":
 		return systemToolStartup, true
+	case "memory":
+		return systemToolMemory, true
 	case "history":
 		return systemToolHistory, true
 	}
@@ -303,6 +308,7 @@ type systemToolsSnapshot struct {
 	connections  []systemtools.Connection
 	services     []systemtools.Service
 	startup      []systemtools.StartupItem
+	memory       systemtools.MemoryDetails
 	names        map[uint32]string
 	applications map[uint32]string
 	network      systemtools.NetworkStats
@@ -380,6 +386,9 @@ type systemToolsState struct {
 	startupActionErr  string
 
 	historyRange systemToolHistoryRange
+
+	memory      systemtools.MemoryDetails
+	memoryError string
 
 	metricCPU            float64
 	metricMemory         uint64
@@ -508,6 +517,8 @@ func (state *State) startSystemToolScan(kind systemToolTab) {
 			snapshot.services, snapshot.err = systemtools.Services()
 		case systemToolStartup:
 			snapshot.startup, snapshot.err = systemtools.StartupItems()
+		case systemToolMemory:
+			snapshot.memory, snapshot.err = systemtools.MemoryInfo()
 		}
 		snapshot.at = time.Now()
 		select {
@@ -655,6 +666,13 @@ func (state *State) applySystemToolsSnapshot(snapshot systemToolsSnapshot) {
 			tools.selectedStartup = 0
 			tools.startupPicked = false
 		}
+	case systemToolMemory:
+		if snapshot.err != nil {
+			tools.memoryError = snapshot.err.Error()
+			break
+		}
+		tools.memoryError = ""
+		tools.memory = snapshot.memory
 	}
 }
 
@@ -1516,6 +1534,8 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 		state.setSystemToolTab(systemToolServices)
 	case id == hitSystemToolsTabStartup:
 		state.setSystemToolTab(systemToolStartup)
+	case id == hitSystemToolsTabMemory:
+		state.setSystemToolTab(systemToolMemory)
 	case id == hitSystemToolsTabHistory:
 		state.setSystemToolTab(systemToolHistory)
 	case id == hitSystemToolsServiceAll:

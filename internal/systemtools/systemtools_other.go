@@ -61,3 +61,5 @@ func OpenStartupFolder() error { return ErrUnsupported }
 func SetStartupEnabled(StartupItem, bool) error { return ErrUnsupported }
 
 func MachineSample() (MachineState, error) { return MachineState{}, ErrUnsupported }
+
+func MemoryInfo() (MemoryDetails, error) { return MemoryDetails{}, ErrUnsupported }

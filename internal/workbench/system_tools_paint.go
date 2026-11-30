@@ -94,6 +94,8 @@ func (state *State) declareSystemToolsWorkspace(c ui.C) {
 			state.declareSystemToolServices(c)
 		case systemToolStartup:
 			state.declareSystemToolStartup(c)
+		case systemToolMemory:
+			state.declareSystemToolMemory(c)
 		case systemToolHistory:
 			state.declareSystemToolHistory(c)
 		default:
@@ -109,6 +111,7 @@ func (state *State) declareSystemToolsTabs(c ui.C) {
 			state.declareSystemToolsTab(c, hitSystemToolsTabProcesses, m.SystemToolsProcesses, systemToolProcesses)
 			state.declareSystemToolsTab(c, hitSystemToolsTabServices, m.SystemToolsServices, systemToolServices)
 			state.declareSystemToolsTab(c, hitSystemToolsTabStartup, m.SystemToolsStartup, systemToolStartup)
+			state.declareSystemToolsTab(c, hitSystemToolsTabMemory, m.SystemToolsMemory, systemToolMemory)
 			state.declareSystemToolsTab(c, hitSystemToolsTabFileLocks, m.SystemToolsFileLocks, systemToolFileLocks)
 			state.declareSystemToolsTab(c, hitSystemToolsTabConnections, m.SystemToolsConnections, systemToolConnections)
 			state.declareSystemToolsTab(c, hitSystemToolsTabHistory, m.SystemToolsHistory, systemToolHistory)
@@ -961,6 +964,267 @@ func systemToolStartupColor(startup systemtools.StartupItem, pal *palette) gfx.C
 		return pal.success
 	}
 	return pal.faint
+}
+
+func (state *State) declareSystemToolMemory(c ui.C) {
+	pal, m := state.pal, state.messages
+	tools := &state.systemTools
+	if tools.memoryError != "" {
+		ui.Text(c, fmt.Sprintf(m.SystemToolsFailed+": %s", tools.memoryError)).
+			FontSize(metrics.FontSizeS).Color(pal.danger).MarginSides(8, 0, 8, 0)
+		return
+	}
+	info := tools.memory
+	if info.Visible == 0 {
+		state.declareSystemToolsEmpty(c, iconGauge, m.SystemToolsLoading)
+		return
+	}
+	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Scrollbars().Children(func() {
+		ui.Text(c, m.SystemToolsMemorySummary).FontSize(metrics.FontSizeS).Color(pal.muted).
+			Height(24).Shrink(0).Ellipsis()
+		state.declareSystemToolMemorySummary(c, info)
+		ui.Slot(c).Height(10).Shrink(0)
+
+		usedPercent, availablePercent := float64(0), float64(0)
+		if info.Visible > 0 {
+			usedPercent = float64(info.Used) / float64(info.Visible) * 100
+			availablePercent = float64(info.Available) / float64(info.Visible) * 100
+		}
+		ui.Row(c).Height(76).Shrink(0).FillWidth().Gap(10).Children(func() {
+			state.declareSystemToolMemoryStat(c, m.SystemToolsMemoryInUse,
+				formatSystemToolBytes(info.Used), fmt.Sprintf("%.0f%%", usedPercent), pal.warning)
+			state.declareSystemToolMemoryStat(c, m.SystemToolsMemoryAvailable,
+				formatSystemToolBytes(info.Available), fmt.Sprintf("%.0f%%", availablePercent), pal.success)
+			state.declareSystemToolMemoryStat(c, m.SystemToolsMemoryCommitted,
+				formatSystemToolBytes(info.Committed),
+				fmt.Sprintf("%s %s", m.SystemToolsMemoryLimit, formatSystemToolBytes(info.CommitLimit)), pal.accent)
+			state.declareSystemToolMemoryStat(c, m.SystemToolsMemoryCached,
+				formatSystemToolBytes(info.Cached), m.SystemToolsMemoryPagedPool+" "+
+					formatSystemToolBytes(info.PagedPool), withAlpha(pal.accent, 0.62))
+		})
+		ui.Slot(c).Height(10).Shrink(0)
+
+		ui.Row(c).Height(72).Shrink(0).FillWidth().Gap(16).PadSides(14, 14, 10, 10).
+			Background(pal.surface).Border(1, withAlpha(pal.line, 0.7)).Radius(radius.control).
+			Items(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				ui.Text(c, m.SystemToolsMemoryGPUReserved).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+				ui.Row(c).Height(28).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
+					ui.Text(c, formatSystemToolBytes(info.GPUReserved)).FontSize(20).
+						Weight(gfx.WeightSemibold).Color(pal.accent).Shrink(0)
+					ui.Text(c, info.GPUName).FontSize(metrics.FontSizeS).Color(pal.text).Ellipsis().Shrink(1)
+				})
+			})
+			ui.Column(c).Width(220).Shrink(0).Children(func() {
+				ui.Text(c, fmt.Sprintf("%s %s", m.SystemToolsMemoryOtherReserved,
+					formatSystemToolBytes(info.OtherReserved))).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
+				ui.Text(c, m.SystemToolsMemoryReservedNote).FontSize(metrics.FontSizeS - 1).
+					Color(pal.faint).Ellipsis()
+			})
+			if info.NonPagedPool > 0 {
+				ui.Column(c).Width(190).Shrink(0).Children(func() {
+					ui.Text(c, m.SystemToolsMemoryNonPagedPool).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
+					ui.Text(c, formatSystemToolBytes(info.NonPagedPool)).FontSize(metrics.FontSizeS + 1).
+						Color(pal.text).Ellipsis()
+				})
+			}
+		})
+		ui.Slot(c).Height(12).Shrink(0)
+		state.declareSystemToolMemoryModules(c, info)
+	})
+}
+
+func (state *State) declareSystemToolMemorySummary(c ui.C, info systemtools.MemoryDetails) {
+	pal, m := state.pal, state.messages
+	ui.Column(c).Height(132).Shrink(0).FillWidth().PadSides(16, 16, 12, 12).
+		Background(pal.surface).Border(1, withAlpha(pal.line, 0.7)).Radius(radius.control).Children(func() {
+		ui.Row(c).Height(32).Shrink(0).FillWidth().Gap(8).Items(ui.End).Children(func() {
+			ui.Text(c, m.SystemToolsMemoryPhysical).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+			ui.Text(c, formatSystemToolBytes(info.Installed)).FontSize(23).Weight(gfx.WeightSemibold).
+				Color(pal.text).Shrink(0)
+			ui.Slot(c).Grow(1).MinWidth(12)
+			ui.Text(c, m.SystemToolsMemoryUsable).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+			ui.Text(c, formatSystemToolBytes(info.Visible)).FontSize(17).Weight(gfx.WeightSemibold).
+				Color(pal.text).Shrink(0)
+		})
+		modules := len(info.Modules)
+		detail := info.Type
+		if info.Speed > 0 {
+			detail += fmt.Sprintf(" · %d MT/s", info.Speed)
+		}
+		if modules > 0 {
+			detail += fmt.Sprintf(" · %d × %s", modules, formatSystemToolBytes(info.Modules[0].Capacity))
+			detail += " · " + state.systemToolMemoryFormFactorName(info.FormFactor)
+			detail += " · " + fmt.Sprintf(m.SystemToolsMemoryChannelsFmt, modules)
+		}
+		ui.Row(c).Height(20).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, detail).FontSize(metrics.FontSizeS).Color(pal.muted).Grow(1).MinWidth(0).Ellipsis()
+			ui.Text(c, fmt.Sprintf("%s %s", m.SystemToolsMemoryGPUReserved,
+				formatSystemToolBytes(info.GPUReserved))).FontSize(metrics.FontSizeS).Color(pal.accent).Shrink(0)
+		})
+		ui.Slot(c).Height(12).Shrink(0)
+		ui.Slot(c).Height(12).Shrink(0).FillWidth().Draw(func(d *ui.DrawContext) {
+			paintSystemToolMemoryBar(d, info, pal)
+		})
+		ui.Row(c).Height(24).Shrink(0).FillWidth().Gap(18).Items(ui.Center).Children(func() {
+			state.declareSystemToolMemoryLegend(c, m.SystemToolsMemoryInUse,
+				formatSystemToolBytes(info.Used), pal.warning)
+			state.declareSystemToolMemoryLegend(c, m.SystemToolsMemoryAvailable,
+				formatSystemToolBytes(info.Available), withAlpha(pal.text, 0.16))
+			if info.GPUReserved > 0 {
+				state.declareSystemToolMemoryLegend(c, m.SystemToolsMemoryGPUReserved,
+					formatSystemToolBytes(info.GPUReserved), pal.accent)
+			}
+			if info.OtherReserved > 0 {
+				state.declareSystemToolMemoryLegend(c, m.SystemToolsMemoryOtherReserved,
+					formatSystemToolBytes(info.OtherReserved), pal.faint)
+			}
+			ui.Slot(c).Grow(1)
+		})
+	})
+}
+
+func (state *State) declareSystemToolMemoryLegend(c ui.C, label, value string, tint gfx.Color) {
+	ui.Row(c).Gap(6).Shrink(0).Items(ui.Center).Children(func() {
+		ui.Slot(c).Size(7, 7).Shrink(0).Draw(func(d *ui.DrawContext) {
+			d.Canvas.Rounded(d.Rect, 3.5, tint)
+		})
+		ui.Text(c, label).FontSize(metrics.FontSizeS - 1).Color(state.pal.muted).Shrink(0)
+		ui.Text(c, value).FontSize(metrics.FontSizeS - 1).Color(state.pal.text).Shrink(0)
+	})
+}
+
+func paintSystemToolMemoryBar(d *ui.DrawContext, info systemtools.MemoryDetails, pal *palette) {
+	area := d.Rect
+	if area.Width < 8 || area.Height < 4 {
+		return
+	}
+	d.Canvas.Rounded(area, 6, withAlpha(pal.text, 0.06))
+	total := info.Installed
+	if total == 0 {
+		total = info.Visible
+	}
+	if total == 0 {
+		return
+	}
+	type segment struct {
+		value uint64
+		tint  gfx.Color
+	}
+	segments := []segment{
+		{info.Used, pal.warning},
+		{info.Available, withAlpha(pal.text, 0.16)},
+		{info.GPUReserved, pal.accent},
+		{info.OtherReserved, pal.faint},
+	}
+	x := float32(0)
+	for _, segment := range segments {
+		width := float32(float64(segment.value) / float64(total) * float64(area.Width))
+		if segment.value == 0 || width < 1 {
+			continue
+		}
+		if x+width > area.Width {
+			width = area.Width - x
+		}
+		rect := gfx.Rect{X: area.X + x, Y: area.Y, Width: width, Height: area.Height}
+		radius := min(float32(6), width/2)
+		d.Canvas.Rounded(rect, radius, segment.tint)
+		x += width
+	}
+}
+
+func (state *State) declareSystemToolMemoryStat(c ui.C, title, value, subtitle string, tint gfx.Color) {
+	pal := state.pal
+	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Height(76).PadSides(14, 14, 10, 10).
+		Background(pal.surface).Border(1, withAlpha(pal.line, 0.7)).Radius(radius.control).Children(func() {
+		ui.Row(c).Height(18).Shrink(0).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			ui.Slot(c).Size(7, 7).Shrink(0).Draw(func(d *ui.DrawContext) {
+				d.Canvas.Rounded(d.Rect, 3.5, tint)
+			})
+			ui.Text(c, title).FontSize(metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+		})
+		ui.Row(c).Height(28).Shrink(0).FillWidth().Gap(8).Items(ui.End).Children(func() {
+			ui.Text(c, value).FontSize(20).Weight(gfx.WeightSemibold).Color(pal.text).Shrink(1).Ellipsis()
+			ui.Text(c, subtitle).FontSize(metrics.FontSizeS - 1).Color(pal.faint).Shrink(1).Ellipsis()
+		})
+	})
+}
+
+func (state *State) declareSystemToolMemoryModules(c ui.C, info systemtools.MemoryDetails) {
+	pal, m := state.pal, state.messages
+	ui.Row(c).Height(26).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, m.SystemToolsMemoryModuleTable).FontSize(metrics.FontSizeS + 1).
+			Weight(gfx.WeightSemibold).Color(pal.text).Shrink(0)
+		ui.Text(c, fmt.Sprintf("%d", len(info.Modules))).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+		ui.Slot(c).Grow(1)
+		ui.Text(c, fmt.Sprintf(m.SystemToolsMemoryChannelsFmt, len(info.Modules))).FontSize(metrics.FontSizeS).
+			Color(pal.faint).Shrink(0)
+	})
+	if len(info.Modules) == 0 {
+		state.declareSystemToolsEmpty(c, iconGauge, m.SystemToolsMemoryNoDetails)
+		return
+	}
+	const (
+		channelWidth      = float32(188)
+		capacityWidth     = float32(94)
+		typeWidth         = float32(82)
+		speedWidth        = float32(96)
+		manufacturerWidth = float32(146)
+	)
+	table := ui.Column(c).Shrink(0).FillWidth().Border(1, withAlpha(pal.line, 0.8)).
+		Radius(radius.control).Clip()
+	table.Children(func() {
+		ui.Row(c).Height(30).Shrink(0).FillWidth().Gap(0).Items(ui.Center).
+			Background(pal.surfaceSoft).PadSides(0, 12, 0, 8).Children(func() {
+			ui.Text(c, m.SystemToolsMemoryChannel).Width(channelWidth).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+			ui.Text(c, m.SystemToolsMemoryCapacity).Width(capacityWidth).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+			ui.Text(c, m.SystemToolsMemoryType).Width(typeWidth).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+			ui.Text(c, m.SystemToolsMemorySpeed).Width(speedWidth).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+			ui.Text(c, m.SystemToolsMemoryManufacturer).Width(manufacturerWidth).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+			ui.Text(c, m.SystemToolsMemoryPartNumber).Grow(1).FontSize(metrics.FontSizeS - 1).
+				Color(pal.muted).Ellipsis()
+		})
+		for _, module := range info.Modules {
+			module := module
+			ui.Row(c).Height(30).Shrink(0).FillWidth().Gap(0).Items(ui.Center).
+				Background(pal.surface).PadSides(0, 12, 0, 8).Children(func() {
+				channel := strings.TrimSpace(module.Bank)
+				if channel == "" {
+					channel = strings.TrimSpace(module.Locator)
+				}
+				ui.Text(c, channel).Width(channelWidth).FontSize(metrics.FontSizeS).
+					Color(pal.text).Ellipsis()
+				ui.Text(c, formatSystemToolBytes(module.Capacity)).Width(capacityWidth).
+					FontSize(metrics.FontSizeS).Color(pal.text).Ellipsis()
+				ui.Text(c, module.Type).Width(typeWidth).FontSize(metrics.FontSizeS).Color(pal.text).Ellipsis()
+				speed := "—"
+				if module.ConfiguredSpeed > 0 {
+					speed = fmt.Sprintf("%d MT/s", module.ConfiguredSpeed)
+				}
+				ui.Text(c, speed).Width(speedWidth).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
+				ui.Text(c, module.Manufacturer).Width(manufacturerWidth).FontSize(metrics.FontSizeS).
+					Color(pal.text).Ellipsis()
+				ui.Text(c, module.PartNumber).Grow(1).FontSize(metrics.FontSizeS).Color(pal.faint).Ellipsis()
+			})
+			ui.Slot(c).Height(1).Shrink(0).FillWidth().Background(withAlpha(pal.line, 0.45))
+		}
+	})
+}
+
+func (state *State) systemToolMemoryFormFactorName(formFactor string) string {
+	m := state.messages
+	switch formFactor {
+	case "dimm":
+		return m.SystemToolsMemoryDIMM
+	case "sodimm":
+		return m.SystemToolsMemorySODIMM
+	}
+	return m.SystemToolsMemoryOnboard
 }
 
 func (state *State) declareSystemToolHistory(c ui.C) {

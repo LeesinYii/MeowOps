@@ -77,6 +77,7 @@ var (
 	hitSystemToolsTabConnections   = tree.ID(systemToolsHits, "tab-connections")
 	hitSystemToolsTabServices      = tree.ID(systemToolsHits, "tab-services")
 	hitSystemToolsTabStartup       = tree.ID(systemToolsHits, "tab-startup")
+	hitSystemToolsTabMemory        = tree.ID(systemToolsHits, "tab-memory")
 	hitSystemToolsTabHistory       = tree.ID(systemToolsHits, "tab-history")
 	hitSystemToolsServiceSearch    = tree.ID(systemToolsHits, "service-search")
 	hitSystemToolsServiceAll       = tree.ID(systemToolsHits, "service-filter-all")

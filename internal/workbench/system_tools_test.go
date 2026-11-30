@@ -73,6 +73,20 @@ func TestSystemToolsSecondStageTabsAndFilters(t *testing.T) {
 	if len(state.systemTools.startupRows) != 1 || state.systemTools.startupRows[0].item.Name != "Old" {
 		t.Fatalf("folder startup rows = %+v", state.systemTools.startupRows)
 	}
+	state.Click(hitSystemToolsTabMemory)
+	if state.systemTools.tab != systemToolMemory {
+		t.Fatalf("tab = %d, want memory", state.systemTools.tab)
+	}
+	state.applySystemToolsSnapshot(systemToolsSnapshot{
+		kind: systemToolMemory, at: time.Now(),
+		memory: systemtools.MemoryDetails{
+			Installed: 32 << 30, Visible: 16 << 30, Used: 4 << 30, Available: 12 << 30,
+			GPUReserved: 16 << 30, Type: "LPDDR5", Speed: 8000,
+		},
+	})
+	if state.systemTools.memory.Type != "LPDDR5" || state.systemTools.memory.Visible != 16<<30 {
+		t.Fatalf("memory snapshot = %+v", state.systemTools.memory)
+	}
 	state.Click(hitSystemToolsTabHistory)
 	if state.systemTools.tab != systemToolHistory {
 		t.Fatalf("tab = %d, want history", state.systemTools.tab)

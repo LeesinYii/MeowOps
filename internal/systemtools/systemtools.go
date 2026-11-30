@@ -133,6 +133,46 @@ type MachineState struct {
 	GPUPercent  float64
 }
 
+// MemoryModule is one SMBIOS memory device, as Windows reports it on the
+// Memory page: its channel, capacity, type, configured speed and part number.
+type MemoryModule struct {
+	Locator         string
+	Bank            string
+	Manufacturer    string
+	PartNumber      string
+	Capacity        uint64
+	Type            string
+	FormFactor      string
+	Speed           uint32
+	ConfiguredSpeed uint32
+}
+
+// MemoryInfo is the static and live memory picture behind the Memory page.
+// Installed counts the physical modules, while Visible is what Windows can use
+// after firmware and graphics reserve their share. GPUReserved is the part of
+// that reservation the display adapter owns.
+type MemoryDetails struct {
+	Installed        uint64
+	Visible          uint64
+	Used             uint64
+	Available        uint64
+	Committed        uint64
+	CommitLimit      uint64
+	Cached           uint64
+	PagedPool        uint64
+	NonPagedPool     uint64
+	HardwareReserved uint64
+	GPUName          string
+	GPUDedicated     uint64
+	GPUReserved      uint64
+	OtherReserved    uint64
+	Type             string
+	Speed            uint32
+	FormFactor       string
+	SlotsTotal       int
+	Modules          []MemoryModule
+}
+
 // LockReport is what one lookup found.
 type LockReport struct {
 	Lockers      []Locker

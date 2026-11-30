@@ -300,6 +300,34 @@ type Messages struct {
 	SystemToolsCurrent            string
 	SystemToolsSamples            string
 
+	SystemToolsMemorySummary       string
+	SystemToolsMemoryPhysical      string
+	SystemToolsMemoryUsable        string
+	SystemToolsMemoryInUse         string
+	SystemToolsMemoryAvailable     string
+	SystemToolsMemoryCommitted     string
+	SystemToolsMemoryLimit         string
+	SystemToolsMemoryCached        string
+	SystemToolsMemoryPagedPool     string
+	SystemToolsMemoryNonPagedPool  string
+	SystemToolsMemoryReserved      string
+	SystemToolsMemoryGPUReserved   string
+	SystemToolsMemoryOtherReserved string
+	SystemToolsMemoryType          string
+	SystemToolsMemorySpeed         string
+	SystemToolsMemoryModules       string
+	SystemToolsMemoryOnboard       string
+	SystemToolsMemoryDIMM          string
+	SystemToolsMemorySODIMM        string
+	SystemToolsMemoryChannelsFmt   string
+	SystemToolsMemoryModuleTable   string
+	SystemToolsMemoryChannel       string
+	SystemToolsMemoryCapacity      string
+	SystemToolsMemoryPartNumber    string
+	SystemToolsMemoryManufacturer  string
+	SystemToolsMemoryNoDetails     string
+	SystemToolsMemoryReservedNote  string
+
 	NavSearch                 string
 	SearchPlaceholder         string
 	SearchClear               string
