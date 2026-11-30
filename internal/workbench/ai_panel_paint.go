@@ -545,9 +545,10 @@ func (state *State) declareAIPanel(c ui.C) {
 func (state *State) declareAISectionPanel(c ui.C, size gfx.Size) {
 	panel, pal := &state.ai.panel, state.pal
 	reserve := state.aiSectionReserve(size)
+	top := state.navigationTop()
 	bounds := gfx.Rect{
-		X: size.Width - reserve + sectionCardMargin, Y: windowBarHeight,
-		Width: reserve - 2*sectionCardMargin, Height: max(size.Height-windowBarHeight-sectionCardMargin-state.toolbarDockBottomReserve(false), 0),
+		X: size.Width - reserve + sectionCardMargin, Y: top,
+		Width: reserve - 2*sectionCardMargin, Height: max(size.Height-top-sectionCardMargin-state.toolbarDockBottomReserve(false), 0),
 	}
 	bounds.X -= state.toolbarDockSideReserveFor(false, false)
 	panel.rect = bounds

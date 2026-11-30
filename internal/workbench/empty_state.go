@@ -25,6 +25,7 @@ type sectionBodies struct {
 	sessionLogs      sessionLogsSectionUI
 	workspaceLibrary workspaceLibrarySectionUI
 	dashboard        dashboardSectionUI
+	newFeatures      newFeaturesSectionUI
 }
 
 // catalogSectionBounds is the room the workspace slot gives a catalog section:
@@ -67,6 +68,10 @@ func (state *State) declareCatalogSection(c ui.C) {
 		state.declareDashboardWorkspace(c)
 	case sectionNotes:
 		state.declareNotesWorkspace(c)
+	case sectionNewFeatures:
+		state.declareNewFeaturesWorkspace(c)
+	case sectionSystemTools:
+		state.declareSystemToolsWorkspace(c)
 	}
 }
 

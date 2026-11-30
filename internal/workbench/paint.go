@@ -135,6 +135,10 @@ const (
 	iconSFTPUploadDirectory
 	iconSFTPNewFile
 	iconSFTPNewDirectory
+	// Sidebar layout-switch glyphs, one per menu layout: vertical groups stacked
+	// and horizontal groups in a row.
+	iconMenuVertical
+	iconMenuHorizontal
 )
 
 // terminalPage reports whether the window shows the panes of a workspace rather
@@ -153,7 +157,8 @@ func (state *State) paintsHostsPage() bool {
 	}
 	switch state.activeSection {
 	case sectionWorkspaces, sectionDashboard, sectionKeys, sectionForwards, sectionProxies,
-		sectionSettings, sectionKnownHosts, sectionNotes, sectionSnippets, sectionSessionLogs, sectionDebug:
+		sectionSettings, sectionKnownHosts, sectionNotes, sectionSnippets, sectionSessionLogs, sectionDebug,
+		sectionNewFeatures, sectionSystemTools:
 		return false
 	}
 	return true
@@ -716,9 +721,14 @@ func (state *State) declareShell(c ui.C) {
 		if chrome.shellFullPage {
 			return
 		}
+		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
+			state.declareNavigationBar(c)
+		}
 		ui.Row(c).Grow(1).Shrink(1).MarginSides(0, 0, state.toolbarDockBottomReserve(false), 0).Children(func() {
 			ui.Slot(c).Width(state.toolbarDockSideReserveFor(true, false)).Shrink(0)
-			state.declareNavigation(c)
+			if state.sidebarLayout == sidebarMenuLayoutVertical {
+				state.declareNavigation(c)
+			}
 			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, sectionCardMargin, 0).
 				Radius(radius.surface).Border(workspaceBorder, pal.windowStroke).Background(pal.workspace)
 			// The hosts page is part of this page like the panes: its header is a
@@ -784,6 +794,9 @@ func (state *State) declareShell(c ui.C) {
 	state.declareKnownHostsDialog(c)
 	state.declareNoteExit(c)
 	state.declareMenus(c)
+	// The horizontal menu bar's drop-down hangs under the bar's own button; its
+	// rows are pages of the same shell, declared here for the bar that opened it.
+	state.declareSidebarMenu(c)
 	// The command drawer's filter and order dropdowns are page menus too; the
 	// bar under them is the window's.
 	state.declareCommandsMenus(c)
@@ -1469,24 +1482,28 @@ type hostToggleBoxes struct {
 	tree, list, grid, sort, privacy, order ui.Box
 }
 
-// declareNavigation declares the sidebar: the name of the application over the
-// pages, and the way to a shell on this computer and to the settings at the bottom.
+// declareNavigation declares the vertical layout's sidebar: the logo and the
+// layout switch over the first-level menus, the pages under 服务器管理（SSH）,
+// and the way to a shell on this computer and to the settings at the bottom.
 // A page the user hid from Settings keeps everything but its row here.
 func (state *State) declareNavigation(c ui.C) {
 	m := state.messages
 	ui.Column(c).Width(navigationWidth).Shrink(0).Children(func() {
 		// The logo with the name beside it, painted into this slot after layout.
-		state.chrome.lockup = ui.Slot(c).Size(lockupWidth, lockupHeight).MarginSides(15, 0, 20, 0).Self(ui.Center)
-		for _, item := range sidebarPages {
-			if state.hiddenNav.has(item.page) {
-				continue
-			}
-			state.navigationItem(c, item.id, item.icon, state.navPageLabel(item.page), state.activeSection == item.section, 4)
-		}
+		state.chrome.lockup = ui.Slot(c).Size(lockupWidth, lockupHeight).MarginSides(15, 0, 0, 20)
 		if state.tabOrientation == tabsVertical && len(state.workspaceTabs) > 0 {
+			for index := range sidebarGroups {
+				state.declareNavigationGroup(c, &sidebarGroups[index], index)
+			}
 			state.declareVerticalTabsNav(c)
 		} else {
-			ui.Spacer(c)
+			// The menu scrolls when the window is too short to hold every page;
+			// the ways to a shell and to the settings stay at the bottom.
+			ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).ScrollbarSize(6).Scrollbars().Children(func() {
+				for index := range sidebarGroups {
+					state.declareNavigationGroup(c, &sidebarGroups[index], index)
+				}
+			})
 		}
 		// A shell on this computer needs no host, so its way in is always at hand:
 		// above the Settings, at the bottom of the sidebar. A dev build also puts
@@ -1494,6 +1511,9 @@ func (state *State) declareNavigation(c ui.C) {
 		if state.appLockEnabled() {
 			state.navigationItem(c, hitAppLock, iconLock, m.AppLock.Lock, false, 4)
 		}
+		// The layout switch names itself here instead of hiding in a glyph at the
+		// logo's end: it is a way to change the window, not a page of the menu.
+		state.navigationItem(c, hitSidebarLayout, sidebarLayoutIcon(state.sidebarLayout), m.NavSwitchLayout, false, 4)
 		state.navigationItem(c, hitLocalTerminal, iconTerminal, m.LocalTerminal, false, 4)
 		state.openLocalShellPickerOn(c.Canvas(), hitLocalTerminal, false)
 		state.devDeclareNavigation(c)
@@ -1501,8 +1521,8 @@ func (state *State) declareNavigation(c ui.C) {
 	})
 }
 
-// navigationItem declares one row of the sidebar: an icon and a name, filled while
-// it is the page on show or the pointer is on it.
+// navigationItem declares one row of the vertical sidebar: an icon and a name,
+// filled while it is the page on show or the pointer is on it.
 func (state *State) navigationItem(c ui.C, id gfx.ID, icon uint8, label string, active bool, below float32) {
 	pal := state.pal
 	var fill gfx.Color
@@ -2923,6 +2943,8 @@ var lucideIcons = [...]gfx.Icon{
 	iconSFTPUploadDirectory: icons.SftpUploadFolder,
 	iconSFTPNewFile:         icons.SftpNewFile,
 	iconSFTPNewDirectory:    icons.SftpNewFolder,
+	iconMenuVertical:        icons.PanelLeft,
+	iconMenuHorizontal:      icons.PanelTop,
 }
 
 func paintIcon(canvas *gfx.Canvas, kind uint8, bounds gfx.Rect, foreground gfx.Color) {

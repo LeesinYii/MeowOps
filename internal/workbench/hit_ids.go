@@ -50,6 +50,56 @@ var (
 	fileTabCloseList = tree.Sub(fileTabsHits, tree.Name("tab-close"))
 )
 
+// Where the vertical sidebar's group headings mount their chevrons: one per
+// first-level menu, so the chevron folds that group's pages away.
+var navGroupCollapseList = tree.Sub(shellHits, tree.Name("nav-group-collapse"))
+
+// The System tools page is a feature of its own: its tabs, its two tables and the
+// file-lock lookup are all named under it.
+var systemToolsHits = tree.Feature("system-tools")
+var hitSystemTools = tree.ID(shellHits, "system-tools")
+
+var (
+	hitSystemToolsTabProcesses     = tree.ID(systemToolsHits, "tab-processes")
+	hitSystemToolsProcessSearch    = tree.ID(systemToolsHits, "process-search")
+	hitSystemToolsViewApplications = tree.ID(systemToolsHits, "process-view-applications")
+	hitSystemToolsViewTree         = tree.ID(systemToolsHits, "process-view-tree")
+	hitSystemToolsViewList         = tree.ID(systemToolsHits, "process-view-list")
+	hitSystemToolsHideSystem       = tree.ID(systemToolsHits, "process-hide-system")
+	hitSystemToolsRefreshInterval  = tree.ID(systemToolsHits, "process-refresh-interval")
+	hitSystemToolsSortName         = tree.ID(systemToolsHits, "process-sort-name")
+	hitSystemToolsSortPID          = tree.ID(systemToolsHits, "process-sort-pid")
+	hitSystemToolsSortCPU          = tree.ID(systemToolsHits, "process-sort-cpu")
+	hitSystemToolsSortMemory       = tree.ID(systemToolsHits, "process-sort-memory")
+	hitSystemToolsSortRead         = tree.ID(systemToolsHits, "process-sort-read")
+	hitSystemToolsSortWrite        = tree.ID(systemToolsHits, "process-sort-write")
+	hitSystemToolsTabFileLocks     = tree.ID(systemToolsHits, "tab-file-locks")
+	hitSystemToolsTabConnections   = tree.ID(systemToolsHits, "tab-connections")
+	hitSystemToolsRefresh          = tree.ID(systemToolsHits, "refresh")
+	hitSystemToolsKill             = tree.ID(systemToolsHits, "kill")
+	hitSystemToolsKillConfirm      = tree.ID(systemToolsHits, "kill-confirm")
+	hitSystemToolsKillCancel       = tree.ID(systemToolsHits, "kill-cancel")
+	hitSystemToolsChooseFile       = tree.ID(systemToolsHits, "choose-file")
+	hitSystemToolsProcessRow       = tree.Sub(systemToolsHits, tree.Name("process-row"))
+	hitSystemToolsMenuDismiss      = tree.ID(systemToolsHits, "process-menu-dismiss")
+	hitSystemToolsMenuDetails      = tree.ID(systemToolsHits, "process-menu-details")
+	hitSystemToolsMenuCopyPID      = tree.ID(systemToolsHits, "process-menu-copy-pid")
+	hitSystemToolsMenuKillOne      = tree.ID(systemToolsHits, "process-menu-kill-one")
+	hitSystemToolsMenuEfficiency   = tree.ID(systemToolsHits, "process-menu-efficiency")
+	hitSystemToolsMenuSuspend      = tree.ID(systemToolsHits, "process-menu-suspend")
+	hitSystemToolsMenuOpenLocation = tree.ID(systemToolsHits, "process-menu-open-location")
+	hitSystemToolsMenuDump         = tree.ID(systemToolsHits, "process-menu-dump")
+	hitSystemToolsMenuRestartShell = tree.ID(systemToolsHits, "process-menu-restart-shell")
+	hitSystemToolsMenuPin          = tree.ID(systemToolsHits, "process-menu-pin")
+	hitSystemToolsMenuKill         = tree.ID(systemToolsHits, "process-menu-kill")
+	hitSystemToolsConnectionRow    = tree.Sub(systemToolsHits, tree.Name("connection-row"))
+	hitSystemToolsLockerKill       = tree.Sub(systemToolsHits, tree.Name("locker-kill"))
+)
+
+func navGroupCollapseID(index int) gfx.ID {
+	return navGroupCollapseList.At(index)
+}
+
 func sftpFileTabID(sessionID uint32) gfx.ID {
 	return fileTabList.At(int(sessionID))
 }

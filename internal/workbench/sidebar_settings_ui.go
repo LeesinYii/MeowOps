@@ -36,7 +36,7 @@ type sidebarSettingsUI struct {
 // sidebarShown counts the sidebar pages on show and the pages the dialog offers.
 func (state *State) sidebarShown() (shown, total int) {
 	for _, item := range sidebarPages {
-		if item.page == navPageHosts {
+		if item.page == navPageHosts || !navPageAvailable(item.page) {
 			continue
 		}
 		total++
@@ -89,7 +89,7 @@ func (state *State) declareSidebarSettings(c ui.C) {
 	)
 	rows := 0
 	for _, item := range sidebarPages {
-		if item.page != navPageHosts {
+		if item.page != navPageHosts && navPageAvailable(item.page) {
 			rows++
 		}
 	}
@@ -105,7 +105,7 @@ func (state *State) declareSidebarSettings(c ui.C) {
 		ui.Scroll(c).Fill().AlwaysScrollbars().Children(func() {
 			ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
 				for _, item := range sidebarPages {
-					if item.page == navPageHosts {
+					if item.page == navPageHosts || !navPageAvailable(item.page) {
 						continue
 					}
 					label := state.navPageLabel(item.page)

@@ -6,7 +6,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 )
 
-// navPage names one page's way in on the sidebar. The names are what the saved
+// navPage names one page's way in on the main menu. The names are what the saved
 // hidden set refers to, so the file keeps its meaning if a section is ever
 // renumbered or the rows are reordered.
 type navPage uint8
@@ -22,13 +22,19 @@ const (
 	navPageKnownHosts
 	navPageSnippets
 	navPageNotes
+	// navPageNewFeatures is the 新功能 page: the first-level menu that holds the
+	// window's new features. It comes last so the saved page keys stay stable.
+	navPageNewFeatures
+	// navPageSystemTools is the local Windows tools page. It is appended at the
+	// end and left out of the menu on targets whose package has no data source.
+	navPageSystemTools
 	navPageCount
 )
 
-// navHidden is the set of pages the sidebar leaves out. Hiding a page takes away
-// only its row: the page keeps its section, its shortcuts, its command-palette
-// entry and its state, so it is still reachable and nothing moves when it is
-// shown again.
+// navHidden is the set of pages the main menu leaves out. Hiding a page takes
+// away only its row: the page keeps its section, its shortcuts, its
+// command-palette entry and its state, so it is still reachable and nothing
+// moves when it is shown again.
 type navHidden uint16
 
 func (hidden navHidden) has(page navPage) bool {
@@ -68,6 +74,10 @@ func (page navPage) key() string {
 		return "snippets"
 	case navPageNotes:
 		return "notes"
+	case navPageNewFeatures:
+		return "new-features"
+	case navPageSystemTools:
+		return "system-tools"
 	}
 	return ""
 }
@@ -108,7 +118,7 @@ func hiddenNavPages(keys []string) navHidden {
 	return hidden
 }
 
-// sidebarPage is one page's row on the sidebar: the identity it answers a press
+// sidebarPage is one page's row on the main menu: the identity it answers a press
 // to, its icon, and the section it shows.
 type sidebarPage struct {
 	page    navPage
@@ -117,7 +127,7 @@ type sidebarPage struct {
 	section uint8
 }
 
-// sidebarPages is the sidebar's fixed order. Hosts heads it and cannot be hidden:
+// sidebarPages is the menu's fixed page order. Hosts heads it and cannot be hidden:
 // it is the page the application opens on. Settings is not here because it is
 // declared beside the local-terminal row at the bottom, and is always shown.
 var sidebarPages = [...]sidebarPage{
@@ -131,9 +141,14 @@ var sidebarPages = [...]sidebarPage{
 	{navPageKnownHosts, hitKnownHosts, iconKnown, sectionKnownHosts},
 	{navPageSnippets, hitSnippets, iconSnippets, sectionSnippets},
 	{navPageNotes, hitNotes, iconNotebook, sectionNotes},
+	{navPageNewFeatures, hitNewFeatures, iconSparkles, sectionNewFeatures},
+	{navPageSystemTools, hitSystemTools, iconWrench, sectionSystemTools},
 }
 
-// navPageLabel is a page's name as the sidebar and the settings row show it.
+// navPageRow is the row a page index names.
+func navPageRow(page navPage) sidebarPage { return sidebarPages[page] }
+
+// navPageLabel is a page's name as the menu and the settings row show it.
 func (state *State) navPageLabel(page navPage) string {
 	m := state.messages
 	switch page {
@@ -157,6 +172,177 @@ func (state *State) navPageLabel(page navPage) string {
 		return m.NavSnippets
 	case navPageNotes:
 		return state.noteText("Notes", "笔记")
+	case navPageNewFeatures:
+		return m.NavNewFeatures
+	case navPageSystemTools:
+		return m.NavSystemTools
 	}
 	return ""
+}
+
+// sidebarMenuLayout says how the main menu is laid out: the vertical rail down
+// the left side, or one horizontal bar under the window bar. Both layouts show
+// the same first-level menus; only their arrangement differs.
+type sidebarMenuLayout uint8
+
+const (
+	sidebarMenuLayoutVertical sidebarMenuLayout = iota
+	sidebarMenuLayoutHorizontal
+)
+
+func (layout sidebarMenuLayout) String() string {
+	if layout == sidebarMenuLayoutHorizontal {
+		return "horizontal"
+	}
+	return "vertical"
+}
+
+func sidebarMenuLayoutFromString(value string) sidebarMenuLayout {
+	if strings.TrimSpace(value) == "horizontal" {
+		return sidebarMenuLayoutHorizontal
+	}
+	return sidebarMenuLayoutVertical
+}
+
+// sidebarGroup is one first-level menu. A container keeps its pages under one
+// heading and opens a dropdown of them on the horizontal bar; a leaf is a page
+// of its own and shows as a single row in the vertical rail and a single button
+// on the bar.
+type sidebarGroup struct {
+	id        gfx.ID
+	icon      uint8
+	container bool
+	page      navPage   // the leaf's page
+	pages     []navPage // the container's second-level pages
+}
+
+// serverGroupPages are the second-level pages of 服务器管理（SSH）: every page
+// except the two leaves, which stand as first-level menus of their own.
+var serverGroupPages = [...]navPage{
+	navPageHosts,
+	navPageWorkspaces,
+	navPageMonitor,
+	navPageSessionLogs,
+	navPageKeychain,
+	navPageProxies,
+	navPageForwards,
+	navPageKnownHosts,
+	navPageSnippets,
+}
+
+// sidebarGroups is the main menu's first-level order: 服务器管理（SSH） holds
+// the server and tool pages, 笔记 stands on its own, and 新功能 is the menu the
+// window's new features are added to.
+var sidebarGroups = [...]sidebarGroup{
+	{id: hitServerManagement, icon: iconFolderOpen, container: true, pages: serverGroupPages[:]},
+	{id: hitSystemTools, icon: iconWrench, page: navPageSystemTools},
+	{id: hitNotes, icon: iconNotebook, page: navPageNotes},
+	{id: hitNewFeatures, icon: iconSparkles, page: navPageNewFeatures},
+}
+
+// navGroupLabel is a first-level menu's name.
+func (state *State) navGroupLabel(group *sidebarGroup) string {
+	if group.container {
+		return state.messages.NavServerGroup
+	}
+	return state.navPageLabel(group.page)
+}
+
+// navGroupActive reports whether the group holds the page on show: a container
+// is active while any of its pages is, a leaf while its own page is.
+func (state *State) navGroupActive(group *sidebarGroup) bool {
+	if !group.container {
+		return state.activeSection == navPageRow(group.page).section
+	}
+	for _, page := range group.pages {
+		if state.activeSection == navPageRow(page).section {
+			return true
+		}
+	}
+	return false
+}
+
+// navGroupPages are the pages a group's button opens in the horizontal bar: the
+// container's own, or the leaf's single page.
+func (state *State) navGroupPages(group *sidebarGroup) []navPage {
+	if group.container {
+		return group.pages
+	}
+	return []navPage{group.page}
+}
+
+// navGroupVisiblePages are the pages of a group the settings left on show. A
+// group whose pages are all hidden keeps no row and no button either.
+func (state *State) navGroupVisiblePages(group *sidebarGroup) []navPage {
+	pages := make([]navPage, 0, len(group.pages)+1)
+	for _, page := range state.navGroupPages(group) {
+		if navPageAvailable(page) && !state.hiddenNav.has(page) {
+			pages = append(pages, page)
+		}
+	}
+	return pages
+}
+
+// navPageAvailable says whether this build has the page at all. Hosts leaves
+// every page available; the System tools page follows its package, which is
+// Windows-only, so other targets keep no row, no button and no palette entry.
+func navPageAvailable(page navPage) bool {
+	if page == navPageSystemTools {
+		return systemToolsSupported()
+	}
+	return true
+}
+
+// navGroupCollapsed reports whether a container shows only its heading. A
+// collapsed group keeps its pages reachable through the horizontal bar's menu
+// and the command palette; only their rows are folded away.
+func (state *State) navGroupCollapsed(id gfx.ID) bool {
+	if collapsed, ok := state.collapsedNav[id]; ok {
+		return collapsed
+	}
+	// The vertical rail starts folded, so a fresh window shows a container's
+	// heading rather than the nine rows inside it. The horizontal bar's menu
+	// opens a container by default; its dropdown is already one click deep.
+	return state.sidebarLayout != sidebarMenuLayoutHorizontal
+}
+
+// setNavGroupCollapsed records whether a container's pages are folded away.
+func (state *State) setNavGroupCollapsed(id gfx.ID, collapsed bool) {
+	if state.collapsedNav == nil {
+		state.collapsedNav = map[gfx.ID]bool{}
+	}
+	state.collapsedNav[id] = collapsed
+}
+
+// toggleNavGroup folds a container's pages away, or brings them back.
+func (state *State) toggleNavGroup(id gfx.ID) {
+	state.setNavGroupCollapsed(id, !state.navGroupCollapsed(id))
+}
+
+// navigationReserve is the width the main menu takes from the workbench content:
+// the rail's width in the vertical layout and nothing in the horizontal one, whose
+// menu bar lives in the content's own top band.
+func (state *State) navigationReserve() float32 {
+	if state.sidebarLayout == sidebarMenuLayoutHorizontal {
+		return 0
+	}
+	return navigationWidth
+}
+
+// navigationTop is where the workbench content starts below the window bar: under
+// the menu bar in the horizontal layout, directly under the window bar otherwise.
+func (state *State) navigationTop() float32 {
+	if state.sidebarLayout == sidebarMenuLayoutHorizontal && !state.chrome.shellFullPage {
+		return windowBarHeight + navigationBarHeight
+	}
+	return windowBarHeight
+}
+
+// sidebarLayoutIcon picks the layout switch's glyph: the layout the press opens
+// next, so the rail offers the bar's glyph and the bar offers the rail's.
+func sidebarLayoutIcon(layout sidebarMenuLayout) uint8 {
+	if layout == sidebarMenuLayoutHorizontal {
+		return iconMenuVertical
+	}
+	return iconMenuHorizontal
 }

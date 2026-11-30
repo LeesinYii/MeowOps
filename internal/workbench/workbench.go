@@ -44,6 +44,9 @@ var (
 	hitWindowSettings          = tree.ID(shellHits, "window-settings")
 	hitWindowLocalTerminal     = tree.ID(shellHits, "window-local-terminal")
 	hitSearch                  = tree.ID(shellHits, "search")
+	hitSidebarLayout           = tree.ID(shellHits, "sidebar-layout")
+	hitServerManagement        = tree.ID(shellHits, "server-management")
+	hitNewFeatures             = tree.ID(shellHits, "new-features")
 	hitConnect                 = tree.ID(shellHits, "connect")
 	hitAddHost                 = tree.ID(shellHits, "add-host")
 	hitAddHostEmpty            = tree.ID(shellHits, "add-host-empty")
@@ -441,6 +444,13 @@ const (
 	// sectionWorkspaces is the saved-workspace library. It follows the existing
 	// section values so adding it does not renumber them.
 	sectionWorkspaces
+	// sectionNewFeatures is the first-level 新功能 menu's section. It is appended
+	// at the end so the existing section values keep their meaning.
+	sectionNewFeatures
+	// sectionSystemTools is the local Windows tools page. It is appended at the
+	// end for the same reason and is unreachable on other targets, whose menu
+	// leaves it out.
+	sectionSystemTools
 )
 
 // State owns the complete interactive state of the window.
@@ -456,6 +466,7 @@ type State struct {
 	afterProfileUnlock func()
 	protectedChildren  []*app.ContentWindow
 	dashboard          dashboardState
+	systemTools        systemToolsState
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -535,8 +546,17 @@ type State struct {
 	tabStrip               tabStrip
 	windowBarScroll        windowBarScroll
 	tabOrientation         tabOrientation
-	tabDoubleClick         tabDoubleClickAction
-	tabNumbers             bool // each tab shows its place number next to the name
+	// sidebarLayout is how the main menu is laid out: the vertical rail down the
+	// left side, or one horizontal bar under the window bar. Both layouts show
+	// the same first-level menus and the same pages.
+	sidebarLayout sidebarMenuLayout
+	// sidebarMenu is the horizontal bar's open drop-down.
+	sidebarMenu sidebarMenu
+	// collapsedNav holds the first-level menus whose pages are folded away in
+	// the vertical rail. A missing entry means the group shows its pages.
+	collapsedNav   map[gfx.ID]bool
+	tabDoubleClick tabDoubleClickAction
+	tabNumbers     bool // each tab shows its place number next to the name
 	// hiddenNav is the set of page rows the sidebar leaves out. Hiding is the
 	// entry only: the page keeps its section, shortcuts and command entry.
 	hiddenNav          navHidden
@@ -1865,6 +1885,9 @@ func (state *State) Click(id gfx.ID) {
 // not make on the control itself, such as a command palette entry standing for a
 // sidebar row: that row's icon stays still, because the row was not chosen.
 func (state *State) click(id gfx.ID, feedback bool) {
+	if state.systemToolsClick(id) {
+		return
+	}
 	if state.clickWorkspaceInline(id) {
 		return
 	}
@@ -2214,6 +2237,39 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clearBroadcast()
 		state.setActiveSection(sectionWorkspaces)
 		state.save()
+	case id.Scope() == navGroupCollapseList:
+		if group, ok := sidebarGroupAt(item(id)); ok && group.container {
+			state.toggleNavGroup(group.id)
+		}
+	case id == hitServerManagement:
+		// The group's first page is the Hosts page: opening the group opens it.
+		// On the horizontal bar the button opens the group's drop-down instead.
+		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
+			state.toggleSidebarMenu(hitServerManagement)
+			break
+		}
+		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
+			state.suspendIdleSFTP(session)
+		}
+		state.clearBroadcast()
+		state.setActiveSection(sectionHosts)
+		state.setNavGroupCollapsed(hitServerManagement, false)
+		state.save()
+	case id == hitNewFeatures:
+		state.clearBroadcast()
+		state.setActiveSection(sectionNewFeatures)
+		state.save()
+	case id == hitSystemTools:
+		state.clearBroadcast()
+		state.setActiveSection(sectionSystemTools)
+		state.save()
+	case id == hitSidebarLayout:
+		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
+			state.setSidebarLayout(sidebarMenuLayoutVertical)
+		} else {
+			state.setSidebarLayout(sidebarMenuLayoutHorizontal)
+		}
+		state.save()
 	case id == hitNewTab || id == hitVerticalTabsNew:
 		state.openConnectPicker()
 	case id == hitWindowBarTabsPrevious:
@@ -2399,6 +2455,28 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case id == hitSettingsTab:
 		state.activateSettingsTab()
 	}
+}
+
+// toggleSidebarMenu opens the horizontal bar's drop-down for a group, or closes
+// it when it already shows that group's pages.
+func (state *State) toggleSidebarMenu(group gfx.ID) {
+	menu := &state.sidebarMenu
+	if menu.open && menu.group == group {
+		menu.open = false
+		return
+	}
+	menu.open, menu.group = true, group
+}
+
+// setSidebarLayout switches the main menu between the vertical rail and the
+// horizontal bar. A drop-down left open by the rail's layout closes with the
+// layout that owned it.
+func (state *State) setSidebarLayout(layout sidebarMenuLayout) {
+	if state.sidebarLayout == layout {
+		return
+	}
+	state.sidebarLayout = layout
+	state.sidebarMenu.open = false
 }
 
 func (state *State) openNewWindow() {
@@ -2861,6 +2939,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		return result
 	}
 	if result, handled := state.remoteLogPointer(event); handled {
+		return result
+	}
+	if result, handled := state.systemToolsPointer(event); handled {
 		return result
 	}
 	if result := state.notesPointer(event); result.Handled {

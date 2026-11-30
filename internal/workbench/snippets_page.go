@@ -1012,6 +1012,11 @@ func (state *State) setActiveSection(section uint8) {
 	if state.activeSection == sectionSnippets && section != sectionSnippets {
 		state.leaveSnippetsSection()
 	}
+	if state.activeSection != section {
+		// The horizontal bar's drop-down belongs to the page it was opened from;
+		// any switch to another page closes it, however the page was opened.
+		state.sidebarMenu.open = false
+	}
 	state.activeSection = section
 }
 

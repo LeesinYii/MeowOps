@@ -39,8 +39,15 @@ type savedState struct {
 	// Local Terminal row once the user has opened it there.
 	LocalShellsExpanded bool `json:"local_shells_expanded,omitempty"`
 
-	MonitorPanels              []monitoring.Panel      `json:"monitor_panels,omitempty"`
-	MonitorActive              string                  `json:"monitor_active,omitempty"`
+	MonitorPanels []monitoring.Panel `json:"monitor_panels,omitempty"`
+	MonitorActive string             `json:"monitor_active,omitempty"`
+	// SystemToolsPinned lists the processes pinned on the System tools page by
+	// image path (or exe name when the path is unreadable), so a restart keeps
+	// the rows a person marked as worth watching.
+	SystemToolsPinned          []string                `json:"system_tools_pinned,omitempty"`
+	SystemToolsView            string                  `json:"system_tools_view,omitempty"`
+	SystemToolsHideSystem      bool                    `json:"system_tools_hide_system,omitempty"`
+	SystemToolsRefreshSeconds  int                     `json:"system_tools_refresh_seconds,omitempty"`
 	Version                    int                     `json:"version"`
 	Language                   string                  `json:"language,omitempty"`
 	Theme                      string                  `json:"theme,omitempty"`
@@ -52,6 +59,7 @@ type savedState struct {
 	TabDoubleClick             string                  `json:"tab_double_click,omitempty"`
 	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
 	HiddenNav                  []string                `json:"hidden_nav,omitempty"`
+	SidebarLayout              string                  `json:"sidebar_layout,omitempty"`
 	VerticalTabsAutoHide       bool                    `json:"vertical_tabs_auto_hide,omitempty"`
 	VerticalTabsGrouping       bool                    `json:"vertical_tabs_grouping,omitempty"`
 	FullscreenBarAutoHide      bool                    `json:"desktop_fullscreen_bar_auto_hide,omitempty"`
@@ -570,6 +578,10 @@ func (state *State) snapshot() savedState {
 	saved := savedState{
 		MonitorPanels:              state.dashboard.panelDefinitions(),
 		MonitorActive:              state.dashboard.active,
+		SystemToolsPinned:          state.savedSystemToolPins(),
+		SystemToolsView:            systemToolProcessViewName(state.systemTools.processView),
+		SystemToolsHideSystem:      state.systemTools.hideSystem,
+		SystemToolsRefreshSeconds:  systemToolRefreshSeconds(state.systemToolRefreshInterval()),
 		Version:                    stateFileVersion,
 		Language:                   state.savedLanguage(),
 		Theme:                      state.appearanceMode.saved(),
@@ -581,6 +593,7 @@ func (state *State) snapshot() savedState {
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabNumbers:                 state.tabNumbers,
 		HiddenNav:                  state.hiddenNav.savedKeys(),
+		SidebarLayout:              state.sidebarLayout.String(),
 		VerticalTabsAutoHide:       state.verticalTabs.autoHide,
 		VerticalTabsGrouping:       state.verticalTabs.grouping,
 		FullscreenBarAutoHide:      state.desktopBar.autoHide,
@@ -1159,11 +1172,19 @@ func (state *State) restoreLocal(saved savedState) {
 	state.notes.selected = saved.NoteView.Selected
 	state.notes.folder = saved.NoteView.Folder
 	state.restoreDashboard(saved.MonitorPanels, saved.MonitorActive)
+	state.systemTools.pinnedKeys = systemToolPinKeys(saved.SystemToolsPinned)
+	state.systemTools.processView = systemToolProcessViewFromString(saved.SystemToolsView)
+	state.systemTools.hideSystem = saved.SystemToolsHideSystem
+	if saved.SystemToolsRefreshSeconds == 1 || saved.SystemToolsRefreshSeconds == 2 ||
+		saved.SystemToolsRefreshSeconds == 5 || saved.SystemToolsRefreshSeconds == 10 {
+		state.systemTools.refreshInterval = time.Duration(saved.SystemToolsRefreshSeconds) * time.Second
+	}
 	state.backgroundOutputAlerts = saved.BackgroundOutputAlerts
 	state.setTabOrientation(tabOrientationFromString(saved.TabOrientation))
 	state.tabDoubleClick = tabDoubleClickFromString(saved.TabDoubleClick)
 	state.setTabNumbers(saved.TabNumbers)
 	state.hiddenNav = hiddenNavPages(saved.HiddenNav)
+	state.sidebarLayout = sidebarMenuLayoutFromString(saved.SidebarLayout)
 	state.setVerticalTabsAutoHide(saved.VerticalTabsAutoHide)
 	state.setVerticalTabsGrouping(saved.VerticalTabsGrouping)
 	state.restoreSFTPLocalFavorites(saved.SFTPLocalBookmarks)
@@ -1455,6 +1476,8 @@ func (state *State) workspaceName() string {
 		return "notes"
 	case sectionSnippets:
 		return "snippets"
+	case sectionSystemTools:
+		return "system-tools"
 	case sectionSettings:
 		if state.settingsCategory == settingsShortcuts {
 			return "shortcuts"
@@ -1540,6 +1563,10 @@ func (state *State) restoreWorkspace(workspace string) {
 		state.activeSection = sectionNotes
 	case "snippets":
 		state.activeSection = sectionSnippets
+	case "system-tools":
+		if systemToolsSupported() {
+			state.activeSection = sectionSystemTools
+		}
 	case "settings":
 		state.activeSection, state.settingsTab = sectionSettings, true
 	case "shortcuts":

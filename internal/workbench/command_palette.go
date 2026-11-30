@@ -168,6 +168,9 @@ func (state *State) rebuildCommandPalette() {
 	// sidebar shows. A page added there is reachable from the palette without
 	// being added a second time, which is how the monitor page went missing.
 	for _, page := range sidebarPages {
+		if !navPageAvailable(page.page) {
+			continue
+		}
 		palette.add(state.navPageLabel(page.page), page.id)
 	}
 	palette.add(messages.NavSettings, hitSettings)
