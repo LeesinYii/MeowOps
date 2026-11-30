@@ -71,16 +71,25 @@ func (state *State) closeSettingsTab() {
 	state.settingsTab = false
 	state.schemeBrowserOpen = false
 	if wasActive {
+		section := state.settingsReturnSection
 		switch {
-		case len(state.sftpTabs) > 0:
-			state.activeSFTPTab = state.sftpTabs[len(state.sftpTabs)-1].session.ID
-			state.setActiveSection(sectionSFTP)
-		case state.deck.ActiveWorkspace() != 0:
-			state.setActiveSection(sectionTerminal)
-		default:
-			state.setActiveSection(sectionHosts)
+		case section == sectionSettings:
+			// No page was recorded: fall back to the tab before Settings.
+			switch {
+			case len(state.sftpTabs) > 0:
+				section = sectionSFTP
+			case state.deck.ActiveWorkspace() != 0:
+				section = sectionTerminal
+			default:
+				section = sectionHosts
+			}
+		case section == sectionSFTP && state.activeSFTPWindow() == nil:
+			section = sectionHosts
 		}
+		state.setActiveSection(section)
 	}
+	// Settings opened from an empty terminal-only window leave a terminal.
+	state.openTerminalOnlyHome()
 	state.save()
 	if invalidate := state.options.Invalidate; invalidate != nil {
 		invalidate()

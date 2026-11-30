@@ -77,7 +77,6 @@ func hitByLabelSnapshot(hits []gfx.Hit, label string) (gfx.Hit, bool) {
 // the terminal it was over.
 func TestShellPageKeepsBarAndNavigationHits(t *testing.T) {
 	state := newTestState(t, testOptions(t))
-	state.setNavGroupCollapsed(hitServerManagement, false)
 	canvas, _ := paintedTexts(state)
 	if state.chrome.windowPage == nil {
 		t.Fatal("the shell is not declared by a page")
@@ -151,7 +150,6 @@ func TestShellPageKeepsBarAndNavigationHits(t *testing.T) {
 
 func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	state := newTestState(t, testOptions(t))
-	state.setNavGroupCollapsed(hitServerManagement, false)
 	canvas, texts := paintedTexts(state)
 
 	// "Session Logs" is a real page now, so its sidebar row is expected; a
@@ -165,11 +163,11 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	// Every painted hit is one the state handles; none is a decoration waiting
 	// for a feature.
 	wanted := map[gfx.ID]bool{
-		hitHosts: true, hitServerManagement: true, hitWorkspaces: true, hitKeychain: true, hitProxies: true, hitPortForwarding: true,
-		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitSearch: true, hitConnect: true,
-		hitAddHost: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true, hitSidebarLayout: true, hitNewFeatures: true,
-		hitSystemTools: true,
-		hitGitHub:      true,
+		hitHosts: true, hitWorkspaces: true, hitKeychain: true, hitProxies: true, hitPortForwarding: true,
+		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitTerminalOnlyToggle: true, hitSearch: true, hitConnect: true,
+		hitServerManagement: true, hitNewFeatures: true, hitSystemTools: true, hitSidebarLayout: true,
+		hitAddHost: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true,
+		hitGitHub: true,
 	}
 	// A development build also declares the component gallery.
 	for _, id := range devOnlyShellHits() {
@@ -179,11 +177,6 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 		// The window chrome is what the shell declares itself; everything else
 		// (host rows, the palette, the assistant, the menus) is another place's.
 		if hit.ID.Scope() != shellHits || hit.Block {
-			continue
-		}
-		// The chevron of each first-level menu is a hit of its own list, one per
-		// group, and folds that group's pages away.
-		if _, ok := hit.ID.In(navGroupCollapseList); ok {
 			continue
 		}
 		if !wanted[hit.ID] {

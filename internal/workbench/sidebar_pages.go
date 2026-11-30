@@ -300,10 +300,11 @@ func (state *State) navGroupCollapsed(id gfx.ID) bool {
 	if collapsed, ok := state.collapsedNav[id]; ok {
 		return collapsed
 	}
-	// The vertical rail starts folded, so a fresh window shows a container's
-	// heading rather than the nine rows inside it. The horizontal bar's menu
-	// opens a container by default; its dropdown is already one click deep.
-	return state.sidebarLayout != sidebarMenuLayoutHorizontal
+	// The vertical rail opens a container's pages with it, so every page the
+	// settings left on show is one press away; a container can still be folded
+	// by its chevron. The horizontal bar's menu opens a container by default
+	// because its dropdown is already one click deep.
+	return false
 }
 
 // setNavGroupCollapsed records whether a container's pages are folded away.

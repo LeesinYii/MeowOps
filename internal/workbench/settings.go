@@ -485,6 +485,13 @@ func networkProxyModeFromString(value string) networkProxyMode {
 }
 
 func (state *State) openSettings() {
+	if state.elevated {
+		return // its changes would be kept nowhere: the user's window is where they are made
+	}
+	// Remember the page the user leaves, so closing Settings is a way back.
+	if state.activeSection != sectionSettings {
+		state.settingsReturnSection = state.activeSection
+	}
 	if localShellSettingVisible() && state.settingsCategory == settingsTerminal && !state.localShellMenu.loaded {
 		state.refreshLocalShells()
 	}
@@ -693,6 +700,10 @@ func (state *State) applyLanguage() {
 }
 
 func (state *State) clickSettings(id gfx.ID) bool {
+	if id == hitSettingsClose {
+		state.closeSettingsTab()
+		return true
+	}
 	if state.modal != modalNone || state.activeSection != sectionSettings {
 		return false
 	}
@@ -801,6 +812,7 @@ var (
 	settingsCornerChoices          = [...]cornerStyle{cornersRounded, cornersSquare}
 	settingsToolbarPositionChoices = [...]terminalToolbarPosition{terminalToolbarLeft, terminalToolbarRight}
 	settingsTabOrientationChoices  = [...]tabOrientation{tabsHorizontal, tabsVertical}
+	settingsInterfaceChoices       = [...]bool{false, true}
 	settingsTabDoubleClickChoices  = [...]tabDoubleClickAction{tabDoubleClickRename, tabDoubleClickDuplicate, tabDoubleClickClose, tabDoubleClickNone}
 	settingsCloseChoices           = [...]closeAction{closeToTray, closeQuits}
 	settingsKeepWindowsChoices     = [...]keepWindowsPolicy{keepWindowsAlways, keepWindowsNever, keepWindowsAsk}
@@ -848,6 +860,13 @@ func (state *State) settingsToolbarPositionLabel(position terminalToolbarPositio
 		return state.messages.SettingsToolbarPositionLeft
 	}
 	return state.messages.SettingsToolbarPositionRight
+}
+
+func (state *State) settingsInterfaceLabel(terminalOnly bool) string {
+	if terminalOnly {
+		return state.messages.SettingsInterfaceTerminalOnly
+	}
+	return state.messages.SettingsInterfaceFull
 }
 
 func (state *State) settingsTabOrientationLabel(orientation tabOrientation) string {

@@ -134,15 +134,15 @@ func TestSystemToolsProcessTreeExpandsAndFolds(t *testing.T) {
 	}
 }
 
-func TestSystemToolsSidebarStartsFolded(t *testing.T) {
+func TestSystemToolsSidebarStartsOpen(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)
-	if !state.navGroupCollapsed(hitServerManagement) {
-		t.Fatal("the server management menu starts open")
+	if state.navGroupCollapsed(hitServerManagement) {
+		t.Fatal("the server management menu starts folded")
 	}
 	state.toggleNavGroup(hitServerManagement)
-	if state.navGroupCollapsed(hitServerManagement) {
-		t.Fatal("the server management menu did not open")
+	if !state.navGroupCollapsed(hitServerManagement) {
+		t.Fatal("the server management menu did not fold")
 	}
 }
 
