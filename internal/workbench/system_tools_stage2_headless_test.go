@@ -52,6 +52,13 @@ func TestSystemToolsSecondStageScreenshots(t *testing.T) {
 	if err := view.Screenshot(filepath.Join(dir, "system-tools-services-detail.png")); err != nil {
 		t.Fatal(err)
 	}
+	state.systemTools.serviceActionErr = state.messages.SystemToolsActionFailed + ": " + state.messages.SystemToolsAdminRequired
+	if err := view.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Screenshot(filepath.Join(dir, "system-tools-services-error.png")); err != nil {
+		t.Fatal(err)
+	}
 
 	startup, err := systemtools.StartupItems()
 	if err != nil {

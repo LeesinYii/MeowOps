@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows/registry"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func TestProcessesReadsTheMachine(t *testing.T) {
@@ -418,4 +419,22 @@ func TestMemoryInfoReadsPhysicalModules(t *testing.T) {
 	}
 	t.Logf("installed=%d visible=%d used=%d type=%s speed=%d modules=%d gpu=%s reserved=%d",
 		info.Installed, info.Visible, info.Used, info.Type, info.Speed, len(info.Modules), info.GPUName, info.GPUReserved)
+}
+
+func TestScConsoleTextDecodesGBKAccessDenied(t *testing.T) {
+	const text = "拒绝访问。"
+	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := decodeScConsoleText(encoded)
+	if decoded != text {
+		t.Fatalf("decoded = %q, want %q", decoded, text)
+	}
+	if !scAccessDenied(nil, decoded) {
+		t.Fatalf("access-denied text was not recognized: %q", decoded)
+	}
+	if scAccessDenied(nil, "服务不存在。") {
+		t.Fatal("unrelated sc error was treated as access denied")
+	}
 }

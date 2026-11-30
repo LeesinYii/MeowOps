@@ -235,6 +235,8 @@ var ChineseMessages = Messages{
 	SystemToolsNoConnections:      "没有可显示的连接",
 	SystemToolsLoading:            "正在读取…",
 	SystemToolsFailed:             "读取失败",
+	SystemToolsActionFailed:       "操作失败",
+	SystemToolsAdminRequired:      "需要管理员权限，请以管理员身份运行 Motty 后重试",
 	SystemToolsProcessCountFmt:    "%d 个进程",
 	SystemToolsConnectionCountFmt: "%d 个连接",
 	SystemToolsLockCountFmt:       "检查了 %d 个文件，%d 个进程占用",

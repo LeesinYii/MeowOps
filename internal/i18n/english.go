@@ -235,6 +235,8 @@ var EnglishMessages = Messages{
 	SystemToolsNoConnections:      "No connections to show",
 	SystemToolsLoading:            "Reading…",
 	SystemToolsFailed:             "Could not read",
+	SystemToolsActionFailed:       "Action failed",
+	SystemToolsAdminRequired:      "Administrator permission is required; run Motty as administrator and try again",
 	SystemToolsProcessCountFmt:    "%d processes",
 	SystemToolsConnectionCountFmt: "%d connections",
 	SystemToolsLockCountFmt:       "%d files checked, %d processes hold them",

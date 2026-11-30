@@ -12,6 +12,10 @@ import "errors"
 // caller that forgets its availability check gets nothing rather than a panic.
 var ErrUnsupported = errors.New("system tools are Windows-only")
 
+// ErrServiceAccessDenied means Windows refused the service operation because
+// the process is not elevated or the service protects its own configuration.
+var ErrServiceAccessDenied = errors.New("service operation requires administrator permission")
+
 // Process is one row of the process tree.
 type Process struct {
 	PID       uint32

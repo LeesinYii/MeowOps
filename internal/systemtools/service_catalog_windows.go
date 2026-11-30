@@ -12,10 +12,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 var serviceCatalogCache struct {
@@ -327,14 +329,50 @@ func runServiceCommand(args ...string) error {
 	command := exec.Command("sc.exe", args...)
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := command.CombinedOutput()
-	if err != nil {
-		text := strings.TrimSpace(string(output))
-		if text != "" {
-			return fmt.Errorf("systemtools: sc %s: %s", strings.Join(args, " "), firstScErrorLine(text))
-		}
-		return fmt.Errorf("systemtools: sc %s: %w", strings.Join(args, " "), err)
+	if err == nil {
+		return nil
 	}
-	return nil
+	text := decodeScConsoleText(output)
+	if scAccessDenied(err, text) {
+		return ErrServiceAccessDenied
+	}
+	if text != "" {
+		return fmt.Errorf("systemtools: %s", firstScErrorLine(text))
+	}
+	return fmt.Errorf("systemtools: sc %s: %w", strings.Join(args, " "), err)
+}
+
+// sc.exe writes its messages in the console's ANSI code page. On a Chinese
+// Windows that is GBK, and decoding it as UTF-8 turns the entire message into
+// replacement characters. Keep UTF-8 output untouched and fall back to GBK.
+func decodeScConsoleText(output []byte) string {
+	if utf8.Valid(output) {
+		return strings.TrimSpace(string(output))
+	}
+	decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(output)
+	if err != nil {
+		return strings.TrimSpace(string(output))
+	}
+	return strings.TrimSpace(string(decoded))
+}
+
+func scAccessDenied(err error, text string) bool {
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 5 {
+		return true
+	}
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"access is denied",
+		"access denied",
+		"拒绝访问",
+		"存取被拒",
+		"存取遭到拒絕",
+	} {
+		if strings.Contains(lower, strings.ToLower(marker)) {
+			return true
+		}
+	}
+	return false
 }
 
 func firstScErrorLine(text string) string {

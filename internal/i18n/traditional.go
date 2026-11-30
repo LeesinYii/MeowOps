@@ -235,6 +235,8 @@ var TraditionalMessages = Messages{
 	SystemToolsNoConnections:      "沒有可顯示的連線",
 	SystemToolsLoading:            "正在讀取…",
 	SystemToolsFailed:             "讀取失敗",
+	SystemToolsActionFailed:       "操作失敗",
+	SystemToolsAdminRequired:      "需要管理員權限，請以管理員身份執行 Motty 後重試",
 	SystemToolsProcessCountFmt:    "%d 個處理程序",
 	SystemToolsConnectionCountFmt: "%d 個連線",
 	SystemToolsLockCountFmt:       "檢查了 %d 個檔案，%d 個處理程序佔用",
