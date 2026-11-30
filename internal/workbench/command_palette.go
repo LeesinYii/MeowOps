@@ -172,6 +172,9 @@ func (state *State) rebuildCommandPalette() {
 	full := !state.terminalOnly
 	if full {
 		for _, page := range sidebarPages {
+			if !navPageAvailable(page.page) {
+				continue
+			}
 			palette.add(state.navPageLabel(page.page), page.id)
 		}
 	}
