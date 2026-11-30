@@ -4,6 +4,7 @@ package systemtools
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 func TestProcessesReadsTheMachine(t *testing.T) {
@@ -339,5 +342,62 @@ func TestStartupApprovalBytes(t *testing.T) {
 	}
 	if got := binary.LittleEndian.Uint64(disabled[4:]); got == 0 {
 		t.Fatal("disabled approval has no timestamp")
+	}
+}
+
+func TestStartupToggleRoundTrip(t *testing.T) {
+	name := fmt.Sprintf("MottyStartupTest-%d", time.Now().UnixNano())
+	runPath := `Software\Microsoft\Windows\CurrentVersion\Run`
+	key, err := registry.OpenKey(registry.CURRENT_USER, runPath, registry.SET_VALUE)
+	if err != nil {
+		t.Skipf("cannot write HKCU Run for the test: %v", err)
+	}
+	if err := key.SetStringValue(name, `"C:\Windows\System32\notepad.exe"`); err != nil {
+		key.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		key.DeleteValue(name)
+		key.Close()
+		for _, path := range []string{
+			`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`,
+			`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32`,
+		} {
+			if approval, err := registry.OpenKey(registry.CURRENT_USER, path, registry.SET_VALUE); err == nil {
+				approval.DeleteValue(name)
+				approval.Close()
+			}
+		}
+	})
+	find := func() *StartupItem {
+		items, err := StartupItems()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range items {
+			if items[i].Name == name && items[i].Source == "HKCU Run" {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+	item := find()
+	if item == nil {
+		t.Fatalf("the temporary Run value was not enumerated")
+	}
+	if !item.Enabled {
+		t.Fatalf("a fresh Run value started disabled: %+v", item)
+	}
+	if err := SetStartupEnabled(*item, false); err != nil {
+		t.Fatal(err)
+	}
+	if item = find(); item == nil || item.Enabled {
+		t.Fatalf("disable did not take effect: %+v", item)
+	}
+	if err := SetStartupEnabled(*item, true); err != nil {
+		t.Fatal(err)
+	}
+	if item = find(); item == nil || !item.Enabled {
+		t.Fatalf("enable did not take effect: %+v", item)
 	}
 }
