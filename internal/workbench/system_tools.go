@@ -1672,7 +1672,7 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 	case id == hitSystemToolsStartupOpen:
 		if startup, ok := state.selectedSystemToolStartup(); ok {
 			if err := systemtools.OpenStartupItem(startup); err != nil {
-				tools.startupActionErr = err.Error()
+				tools.startupActionErr = fmt.Sprintf("%s: %v", state.messages.SystemToolsActionFailed, err)
 			} else {
 				tools.startupActionErr = ""
 			}
@@ -1681,7 +1681,15 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 		if startup, ok := state.selectedSystemToolStartup(); ok {
 			enable := id == hitSystemToolsStartupEnable
 			if err := systemtools.SetStartupEnabled(startup, enable); err != nil {
-				tools.startupActionErr = err.Error()
+				if err == systemtools.ErrStartupAccessDenied {
+					message := state.messages.SystemToolsAdminRequired
+					if systemtools.IsElevated() {
+						message = state.messages.SystemToolsStartupProtected
+					}
+					tools.startupActionErr = fmt.Sprintf("%s: %s", state.messages.SystemToolsActionFailed, message)
+				} else {
+					tools.startupActionErr = fmt.Sprintf("%s: %v", state.messages.SystemToolsActionFailed, err)
+				}
 			} else {
 				tools.startupActionErr = ""
 				tools.last[systemToolStartup] = time.Time{}

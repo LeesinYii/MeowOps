@@ -4,6 +4,7 @@ package systemtools
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -254,11 +256,17 @@ func SetStartupEnabled(item StartupItem, enabled bool) error {
 	}
 	key, _, err := registry.CreateKey(root, approved, registry.SET_VALUE|registry.QUERY_VALUE)
 	if err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return ErrStartupAccessDenied
+		}
 		return fmt.Errorf("systemtools: open startup approvals: %w", err)
 	}
 	defer key.Close()
 	value := startupApprovalBytes(enabled, time.Now())
 	if err := key.SetBinaryValue(name, value); err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return ErrStartupAccessDenied
+		}
 		return fmt.Errorf("systemtools: write startup approvals: %w", err)
 	}
 	return nil

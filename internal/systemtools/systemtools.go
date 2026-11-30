@@ -16,6 +16,10 @@ var ErrUnsupported = errors.New("system tools are Windows-only")
 // the process is not elevated or the service protects its own configuration.
 var ErrServiceAccessDenied = errors.New("service operation requires administrator permission")
 
+// ErrStartupAccessDenied means the startup entry lives in a machine-wide
+// location that the current token cannot write, or its vendor protects it.
+var ErrStartupAccessDenied = errors.New("startup entry requires administrator permission")
+
 // IsElevated reports whether this process has an elevated Windows token.
 func IsElevated() bool { return isElevated() }
 

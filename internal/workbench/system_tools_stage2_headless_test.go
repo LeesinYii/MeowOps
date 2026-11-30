@@ -79,6 +79,13 @@ func TestSystemToolsSecondStageScreenshots(t *testing.T) {
 	if err := view.Screenshot(filepath.Join(dir, "system-tools-startup-detail.png")); err != nil {
 		t.Fatal(err)
 	}
+	state.systemTools.startupActionErr = state.messages.SystemToolsActionFailed + ": " + state.messages.SystemToolsAdminRequired
+	if err := view.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Screenshot(filepath.Join(dir, "system-tools-startup-error.png")); err != nil {
+		t.Fatal(err)
+	}
 
 	memory, err := systemtools.MemoryInfo()
 	if err != nil {

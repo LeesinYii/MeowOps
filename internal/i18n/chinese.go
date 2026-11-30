@@ -238,6 +238,7 @@ var ChineseMessages = Messages{
 	SystemToolsActionFailed:       "操作失败",
 	SystemToolsAdminRequired:      "需要管理员权限，请以管理员身份运行 Motty 后重试",
 	SystemToolsServiceProtected:   "服务拒绝修改，可能受自身保护或系统策略限制",
+	SystemToolsStartupProtected:   "启动项受系统策略或安全软件保护，无法修改",
 	SystemToolsProcessCountFmt:    "%d 个进程",
 	SystemToolsConnectionCountFmt: "%d 个连接",
 	SystemToolsLockCountFmt:       "检查了 %d 个文件，%d 个进程占用",
