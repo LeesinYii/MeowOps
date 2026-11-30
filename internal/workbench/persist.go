@@ -54,6 +54,8 @@ type savedState struct {
 	SystemToolsRefreshSeconds  int                     `json:"system_tools_refresh_seconds,omitempty"`
 	SystemToolsTab             string                  `json:"system_tools_tab,omitempty"`
 	SystemToolsHistoryRange    string                  `json:"system_tools_history_range,omitempty"`
+	WeChatImportDir            string                  `json:"wechat_import_dir,omitempty"`
+	WeChatTab                  string                  `json:"wechat_tab,omitempty"`
 	TabOrientation             string                  `json:"tab_orientation,omitempty"`
 	TabDoubleClick             string                  `json:"tab_double_click,omitempty"`
 	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
@@ -606,6 +608,8 @@ func (state *State) snapshot() savedState {
 		SystemToolsRefreshSeconds:  systemToolRefreshSeconds(state.systemToolRefreshInterval()),
 		SystemToolsTab:             systemToolTabName(state.systemTools.tab),
 		SystemToolsHistoryRange:    systemToolHistoryRangeName(state.systemTools.historyRange),
+		WeChatImportDir:            state.wechat.importDir,
+		WeChatTab:                  state.wechat.tab.name(),
 		TabOrientation:             state.tabOrientation.String(),
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabNumbers:                 state.tabNumbers,
@@ -1208,6 +1212,10 @@ func (state *State) restoreLocal(saved savedState) {
 		state.systemTools.tab = tab
 	}
 	state.systemTools.historyRange = systemToolHistoryRangeFromString(saved.SystemToolsHistoryRange)
+	state.wechat.importDir = strings.TrimSpace(saved.WeChatImportDir)
+	if tab, ok := wechatTabFromName(saved.WeChatTab); ok {
+		state.wechat.tab = tab
+	}
 	state.setTabOrientation(tabOrientationFromString(saved.TabOrientation))
 	state.tabDoubleClick = tabDoubleClickFromString(saved.TabDoubleClick)
 	state.setTabNumbers(saved.TabNumbers)

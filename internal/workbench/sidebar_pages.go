@@ -28,6 +28,8 @@ const (
 	// navPageSystemTools is the local Windows tools page. It is appended at the
 	// end and left out of the menu on targets whose package has no data source.
 	navPageSystemTools
+	// navPageWechat is the local WeChat archive and search page.
+	navPageWechat
 	navPageCount
 )
 
@@ -78,6 +80,8 @@ func (page navPage) key() string {
 		return "new-features"
 	case navPageSystemTools:
 		return "system-tools"
+	case navPageWechat:
+		return "wechat"
 	}
 	return ""
 }
@@ -143,6 +147,7 @@ var sidebarPages = [...]sidebarPage{
 	{navPageNotes, hitNotes, iconNotebook, sectionNotes},
 	{navPageNewFeatures, hitNewFeatures, iconSparkles, sectionNewFeatures},
 	{navPageSystemTools, hitSystemTools, iconWrench, sectionSystemTools},
+	{navPageWechat, hitWeChat, iconWeChat, sectionWechat},
 }
 
 // navPageRow is the row a page index names.
@@ -176,6 +181,8 @@ func (state *State) navPageLabel(page navPage) string {
 		return m.NavNewFeatures
 	case navPageSystemTools:
 		return m.NavSystemTools
+	case navPageWechat:
+		return state.wechatText("WeChat Assistant", "微信助手", "微信助手")
 	}
 	return ""
 }
@@ -236,6 +243,7 @@ var serverGroupPages = [...]navPage{
 var sidebarGroups = [...]sidebarGroup{
 	{id: hitServerManagement, icon: iconFolderOpen, container: true, pages: serverGroupPages[:]},
 	{id: hitSystemTools, icon: iconWrench, page: navPageSystemTools},
+	{id: hitWeChat, icon: iconWeChat, page: navPageWechat},
 	{id: hitNotes, icon: iconNotebook, page: navPageNotes},
 	{id: hitNewFeatures, icon: iconSparkles, page: navPageNewFeatures},
 }

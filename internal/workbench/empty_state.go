@@ -73,6 +73,8 @@ func (state *State) declareCatalogSection(c ui.C) {
 		state.declareNewFeaturesWorkspace(c)
 	case sectionSystemTools:
 		state.declareSystemToolsWorkspace(c)
+	case sectionWechat:
+		state.declareWeChatWorkspace(c)
 	}
 }
 

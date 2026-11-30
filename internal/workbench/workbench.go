@@ -461,6 +461,9 @@ const (
 	// end for the same reason and is unreachable on other targets, whose menu
 	// leaves it out.
 	sectionSystemTools
+	// sectionWechat is the local WeChat archive page. It is appended after the
+	// system tools page so existing section values keep their meaning.
+	sectionWechat
 )
 
 // State owns the complete interactive state of the window.
@@ -477,6 +480,7 @@ type State struct {
 	protectedChildren  []*app.ContentWindow
 	dashboard          dashboardState
 	systemTools        systemToolsState
+	wechat             wechatState
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -2334,6 +2338,14 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case id == hitSystemTools:
 		state.clearBroadcast()
 		state.setActiveSection(sectionSystemTools)
+		state.save()
+	case id == hitWeChat:
+		state.clearBroadcast()
+		state.setActiveSection(sectionWechat)
+		state.ensureWeChatArchiveLoaded()
+		state.save()
+	case state.isWeChatHit(id):
+		state.handleWeChatClick(id)
 		state.save()
 	case id == hitSidebarLayout:
 		if state.sidebarLayout == sidebarMenuLayoutHorizontal {

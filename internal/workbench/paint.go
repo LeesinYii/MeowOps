@@ -163,7 +163,7 @@ func (state *State) paintsHostsPage() bool {
 	switch state.activeSection {
 	case sectionWorkspaces, sectionDashboard, sectionKeys, sectionForwards, sectionProxies,
 		sectionSettings, sectionKnownHosts, sectionNotes, sectionSnippets, sectionSessionLogs, sectionDebug,
-		sectionNewFeatures, sectionSystemTools:
+		sectionNewFeatures, sectionSystemTools, sectionWechat:
 		return false
 	}
 	return true

@@ -59,6 +59,35 @@ var navGroupCollapseList = tree.Sub(shellHits, tree.Name("nav-group-collapse"))
 var systemToolsHits = tree.Feature("system-tools")
 var hitSystemTools = tree.ID(shellHits, "system-tools")
 
+// The WeChat assistant page: one first-level entry and the controls of its five
+// tabs. Chat, article and voice rows are list rows, so they need no separate IDs.
+var wechatHits = tree.Feature("wechat")
+var hitWeChat = tree.ID(shellHits, "wechat")
+
+var (
+	hitWeChatTabOverview = tree.ID(wechatHits, "tab-overview")
+	hitWeChatTabChat     = tree.ID(wechatHits, "tab-chat")
+	hitWeChatTabArticles = tree.ID(wechatHits, "tab-articles")
+	hitWeChatTabVoice    = tree.ID(wechatHits, "tab-voice")
+	hitWeChatTabSearch   = tree.ID(wechatHits, "tab-search")
+	hitWeChatImport      = tree.ID(wechatHits, "import")
+	hitWeChatRefresh     = tree.ID(wechatHits, "refresh")
+	hitWeChatOpenArticle = tree.ID(wechatHits, "open-article")
+	hitWeChatPlayVoice   = tree.ID(wechatHits, "play-voice")
+	hitWeChatStopVoice   = tree.ID(wechatHits, "stop-voice")
+
+	hitWeChatSearchMessages = tree.Sub(wechatHits, tree.Name("search-message"))
+	hitWeChatSearchArticles = tree.Sub(wechatHits, tree.Name("search-article"))
+	hitWeChatSearchVoices   = tree.Sub(wechatHits, tree.Name("search-voice"))
+	hitWeChatArticleSource  = tree.Sub(wechatHits, tree.Name("article-source"))
+
+	hitWeChatSessionSearch = tree.ID(wechatHits, "session-search")
+	hitWeChatMessageSearch = tree.ID(wechatHits, "message-search")
+	hitWeChatArticleSearch = tree.ID(wechatHits, "article-search")
+	hitWeChatVoiceSearch   = tree.ID(wechatHits, "voice-search")
+	hitWeChatSearchField   = tree.ID(wechatHits, "search-field")
+)
+
 var (
 	hitSystemToolsTabProcesses     = tree.ID(systemToolsHits, "tab-processes")
 	hitSystemToolsProcessSearch    = tree.ID(systemToolsHits, "process-search")
