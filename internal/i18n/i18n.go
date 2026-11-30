@@ -249,14 +249,65 @@ type Messages struct {
 	SystemToolsRemote             string
 	SystemToolsState              string
 	SystemToolsMemory             string
-	NavSearch                     string
-	SearchPlaceholder             string
-	SearchClear                   string
-	CommandPaletteTitle           string
-	CommandPalettePlaceholder     string
-	CommandPaletteEmpty           string
-	CommandSwitchSessionFmt       string
-	NewWindow                     string
+
+	SystemToolsServices           string
+	SystemToolsStartup            string
+	SystemToolsHistory            string
+	SystemToolsSearchServices     string
+	SystemToolsSearchStartup      string
+	SystemToolsAll                string
+	SystemToolsRunning            string
+	SystemToolsStopped            string
+	SystemToolsStartType          string
+	SystemToolsStartAutomatic     string
+	SystemToolsStartDelayed       string
+	SystemToolsStartManual        string
+	SystemToolsStartDisabled      string
+	SystemToolsCommonStartup      string
+	SystemToolsEnableStartup      string
+	SystemToolsDisableStartup     string
+	SystemToolsAccount            string
+	SystemToolsServiceDescription string
+	SystemToolsStart              string
+	SystemToolsStop               string
+	SystemToolsRestart            string
+	SystemToolsSetAutomatic       string
+	SystemToolsSetManual          string
+	SystemToolsDisable            string
+	SystemToolsServiceCountFmt    string
+	SystemToolsNoServices         string
+	SystemToolsServiceDetails     string
+	SystemToolsStartupCountFmt    string
+	SystemToolsNoStartup          string
+	SystemToolsRegistry           string
+	SystemToolsStartupFolder      string
+	SystemToolsEnabled            string
+	SystemToolsDisabled           string
+	SystemToolsCommand            string
+	SystemToolsSource             string
+	SystemToolsOpenStartupFolder  string
+	SystemToolsStartupDetails     string
+	SystemToolsHistorySummary     string
+	SystemToolsHistoryEmpty       string
+	SystemToolsHistorySamplesFmt  string
+	SystemToolsHistoryNote        string
+	SystemToolsRangeFiveMinutes   string
+	SystemToolsRangeHour          string
+	SystemToolsRangeDay           string
+	SystemToolsRangeWeek          string
+	SystemToolsAverage            string
+	SystemToolsPeak               string
+	SystemToolsCurrent            string
+	SystemToolsSamples            string
+
+	NavSearch                 string
+	SearchPlaceholder         string
+	SearchClear               string
+	CommandPaletteTitle       string
+	CommandPalettePlaceholder string
+	CommandPaletteEmpty       string
+	CommandSwitchSessionFmt   string
+	NewWindow                 string
 
 	// Saved multi-host workspace templates.
 	WorkspaceLibraryTitle                 string

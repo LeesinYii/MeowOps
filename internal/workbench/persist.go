@@ -52,6 +52,8 @@ type savedState struct {
 	SystemToolsView            string                  `json:"system_tools_view,omitempty"`
 	SystemToolsHideSystem      bool                    `json:"system_tools_hide_system,omitempty"`
 	SystemToolsRefreshSeconds  int                     `json:"system_tools_refresh_seconds,omitempty"`
+	SystemToolsTab             string                  `json:"system_tools_tab,omitempty"`
+	SystemToolsHistoryRange    string                  `json:"system_tools_history_range,omitempty"`
 	TabOrientation             string                  `json:"tab_orientation,omitempty"`
 	TabDoubleClick             string                  `json:"tab_double_click,omitempty"`
 	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
@@ -602,6 +604,8 @@ func (state *State) snapshot() savedState {
 		SystemToolsView:            systemToolProcessViewName(state.systemTools.processView),
 		SystemToolsHideSystem:      state.systemTools.hideSystem,
 		SystemToolsRefreshSeconds:  systemToolRefreshSeconds(state.systemToolRefreshInterval()),
+		SystemToolsTab:             systemToolTabName(state.systemTools.tab),
+		SystemToolsHistoryRange:    systemToolHistoryRangeName(state.systemTools.historyRange),
 		TabOrientation:             state.tabOrientation.String(),
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabNumbers:                 state.tabNumbers,
@@ -1200,6 +1204,10 @@ func (state *State) restoreLocal(saved savedState) {
 	case 1, 2, 5, 10:
 		state.systemTools.refreshInterval = time.Duration(saved.SystemToolsRefreshSeconds) * time.Second
 	}
+	if tab, ok := systemToolTabFromString(saved.SystemToolsTab); ok {
+		state.systemTools.tab = tab
+	}
+	state.systemTools.historyRange = systemToolHistoryRangeFromString(saved.SystemToolsHistoryRange)
 	state.setTabOrientation(tabOrientationFromString(saved.TabOrientation))
 	state.tabDoubleClick = tabDoubleClickFromString(saved.TabDoubleClick)
 	state.setTabNumbers(saved.TabNumbers)

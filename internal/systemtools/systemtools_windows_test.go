@@ -3,9 +3,11 @@
 package systemtools
 
 import (
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -256,5 +258,86 @@ func TestProcessActionsOnAChildProcess(t *testing.T) {
 	}
 	if killed, err := KillProcess(pid); err != nil || killed != 1 {
 		t.Fatalf("KillProcess(%d) = %d, %v", pid, killed, err)
+	}
+}
+
+func TestServicesReadsTheServiceDatabase(t *testing.T) {
+	services, err := Services()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(services) < 20 {
+		t.Fatalf("only %d services", len(services))
+	}
+	running := 0
+	for _, service := range services {
+		if service.Name == "" || service.DisplayName == "" {
+			t.Fatalf("service has no name: %+v", service)
+		}
+		if service.StartType == "Unknown" {
+			t.Fatalf("service %s has an unknown start type", service.Name)
+		}
+		if strings.HasPrefix(service.DisplayName, "@") {
+			t.Fatalf("service %s kept its resource reference %q", service.Name, service.DisplayName)
+		}
+		if service.StateCode == 4 {
+			running++
+		}
+	}
+	if running == 0 {
+		t.Fatal("no running service")
+	}
+}
+
+func TestStartupReadsRunKeysOrFolders(t *testing.T) {
+	items, err := StartupItems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) == 0 {
+		t.Skip("this machine has no startup entries")
+	}
+	for _, item := range items {
+		if item.Name == "" || item.Command == "" {
+			t.Fatalf("incomplete startup item: %+v", item)
+		}
+		if item.Kind != "registry" && item.Kind != "folder" {
+			t.Fatalf("unknown startup kind %q", item.Kind)
+		}
+	}
+}
+
+func TestMachineSampleReadsCPUAndMemory(t *testing.T) {
+	first, err := MachineSample()
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	second, err := MachineSample()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.MemoryTotal == 0 || second.MemoryUsed == 0 {
+		t.Fatalf("memory sample = %+v", second)
+	}
+	if second.CPUPercent < 0 || second.CPUPercent > 100 {
+		t.Fatalf("CPU = %f", second.CPUPercent)
+	}
+	if first.DiskRead == 0 && second.DiskRead == 0 {
+		t.Fatal("disk counters are empty")
+	}
+}
+
+func TestStartupApprovalBytes(t *testing.T) {
+	enabled := startupApprovalBytes(true, time.Now())
+	if len(enabled) != 12 || enabled[0] != 2 {
+		t.Fatalf("enabled approval = %v", enabled)
+	}
+	disabled := startupApprovalBytes(false, time.Unix(100, 0))
+	if len(disabled) != 12 || disabled[0] != 3 {
+		t.Fatalf("disabled approval = %v", disabled)
+	}
+	if got := binary.LittleEndian.Uint64(disabled[4:]); got == 0 {
+		t.Fatal("disabled approval has no timestamp")
 	}
 }

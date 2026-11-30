@@ -88,8 +88,112 @@ const (
 	systemToolProcesses systemToolTab = iota
 	systemToolFileLocks
 	systemToolConnections
+	systemToolServices
+	systemToolStartup
+	systemToolHistory
 	systemToolTabCount
 )
+
+// systemToolServiceFilter narrows the Services table to the states a person
+// usually looks for: everything, running, or stopped.
+type systemToolServiceFilter uint8
+
+const (
+	systemToolAllServices systemToolServiceFilter = iota
+	systemToolRunningServices
+	systemToolStoppedServices
+)
+
+// systemToolStartupFilter narrows the Startup table by where the entry lives.
+type systemToolStartupFilter uint8
+
+const (
+	systemToolAllStartup systemToolStartupFilter = iota
+	systemToolRegistryStartup
+	systemToolFolderStartup
+)
+
+// systemToolHistoryRange is the window the History page charts.
+type systemToolHistoryRange uint8
+
+const (
+	systemToolHistoryFiveMinutes systemToolHistoryRange = iota
+	systemToolHistoryHour
+	systemToolHistoryDay
+	systemToolHistoryWeek
+)
+
+func (r systemToolHistoryRange) duration() time.Duration {
+	switch r {
+	case systemToolHistoryHour:
+		return time.Hour
+	case systemToolHistoryDay:
+		return 24 * time.Hour
+	case systemToolHistoryWeek:
+		return 7 * 24 * time.Hour
+	}
+	return 5 * time.Minute
+}
+
+func (r systemToolHistoryRange) labelIndex() int { return int(r) }
+
+func systemToolTabName(tab systemToolTab) string {
+	switch tab {
+	case systemToolFileLocks:
+		return "file-locks"
+	case systemToolConnections:
+		return "connections"
+	case systemToolServices:
+		return "services"
+	case systemToolStartup:
+		return "startup"
+	case systemToolHistory:
+		return "history"
+	}
+	return "processes"
+}
+
+func systemToolTabFromString(value string) (systemToolTab, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "processes":
+		return systemToolProcesses, true
+	case "file-locks":
+		return systemToolFileLocks, true
+	case "connections":
+		return systemToolConnections, true
+	case "services":
+		return systemToolServices, true
+	case "startup":
+		return systemToolStartup, true
+	case "history":
+		return systemToolHistory, true
+	}
+	return systemToolProcesses, false
+}
+
+func systemToolHistoryRangeName(r systemToolHistoryRange) string {
+	switch r {
+	case systemToolHistoryHour:
+		return "1h"
+	case systemToolHistoryDay:
+		return "1d"
+	case systemToolHistoryWeek:
+		return "7d"
+	}
+	return "5m"
+}
+
+func systemToolHistoryRangeFromString(value string) systemToolHistoryRange {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1h":
+		return systemToolHistoryHour
+	case "1d":
+		return systemToolHistoryDay
+	case "7d":
+		return systemToolHistoryWeek
+	}
+	return systemToolHistoryFiveMinutes
+}
 
 type systemToolProcessRowKind uint8
 
@@ -181,6 +285,10 @@ type systemToolConnectionRow struct {
 	name       string
 }
 
+type systemToolStartupRow struct {
+	item systemtools.StartupItem
+}
+
 type systemToolProcessSample struct {
 	ticks   uint64
 	created uint64
@@ -193,6 +301,8 @@ type systemToolsSnapshot struct {
 	at           time.Time
 	processes    []systemtools.Process
 	connections  []systemtools.Connection
+	services     []systemtools.Service
+	startup      []systemtools.StartupItem
 	names        map[uint32]string
 	applications map[uint32]string
 	network      systemtools.NetworkStats
@@ -247,6 +357,30 @@ type systemToolsState struct {
 	prevCPU           map[uint32]systemToolProcessSample
 	prevAt            time.Time
 
+	serviceQuery      ui.Field
+	serviceQueryShown string
+	serviceFilter     systemToolServiceFilter
+	services          []systemtools.Service
+	serviceRows       []systemtools.Service
+	serviceError      string
+	selectedService   int
+	servicePicked     bool
+	serviceActionErr  string
+	serviceBusy       string
+	serviceResults    chan string
+
+	startupQuery      ui.Field
+	startupQueryShown string
+	startupFilter     systemToolStartupFilter
+	startupRows       []systemToolStartupRow
+	startupItems      []systemtools.StartupItem
+	startupError      string
+	selectedStartup   int
+	startupPicked     bool
+	startupActionErr  string
+
+	historyRange systemToolHistoryRange
+
 	metricCPU            float64
 	metricMemory         uint64
 	machineCPU           float64
@@ -289,6 +423,8 @@ type systemToolsState struct {
 	drop           ui.FileDropState
 	processList    ui.ListState
 	connectionList ui.ListState
+	serviceList    ui.ListState
+	startupList    ui.ListState
 }
 
 // pumpSystemTools applies results that finished since the last paint and starts
@@ -317,7 +453,23 @@ drained:
 		}
 	}
 locksDrained:
-	if tools.tab == systemToolFileLocks {
+	if tools.serviceResults != nil {
+		for {
+			select {
+			case message := <-tools.serviceResults:
+				tools.serviceBusy = ""
+				tools.serviceActionErr = message
+				tools.last[systemToolServices] = time.Time{}
+				if message == "" {
+					state.startSystemToolScan(systemToolServices)
+				}
+			default:
+				goto servicesDrained
+			}
+		}
+	}
+servicesDrained:
+	if tools.tab == systemToolFileLocks || tools.tab == systemToolHistory {
 		return
 	}
 	if tools.jobRunning {
@@ -352,6 +504,10 @@ func (state *State) startSystemToolScan(kind systemToolTab) {
 		case systemToolConnections:
 			snapshot.connections, snapshot.err = systemtools.Connections()
 			snapshot.names, _ = systemtools.ProcessNames()
+		case systemToolServices:
+			snapshot.services, snapshot.err = systemtools.Services()
+		case systemToolStartup:
+			snapshot.startup, snapshot.err = systemtools.StartupItems()
 		}
 		snapshot.at = time.Now()
 		select {
@@ -475,6 +631,29 @@ func (state *State) applySystemToolsSnapshot(snapshot systemToolsSnapshot) {
 		if tools.connectionPicked && tools.selectedConnection >= len(tools.connectionRows) {
 			tools.selectedConnection = 0
 			tools.connectionPicked = false
+		}
+	case systemToolServices:
+		if snapshot.err != nil {
+			tools.serviceError = snapshot.err.Error()
+			break
+		}
+		tools.serviceError = ""
+		tools.services = snapshot.services
+		if tools.selectedService >= len(tools.services) {
+			tools.selectedService = 0
+			tools.servicePicked = false
+		}
+	case systemToolStartup:
+		if snapshot.err != nil {
+			tools.startupError = snapshot.err.Error()
+			break
+		}
+		tools.startupError = ""
+		tools.startupItems = snapshot.startup
+		tools.startupRows = buildSystemToolStartupRows(snapshot.startup, strings.TrimSpace(tools.startupQuery.Text()), tools.startupFilter)
+		if tools.selectedStartup >= len(tools.startupRows) {
+			tools.selectedStartup = 0
+			tools.startupPicked = false
 		}
 	}
 }
@@ -1181,6 +1360,68 @@ func (state *State) buildSystemToolConnectionRows(connections []systemtools.Conn
 	return rows
 }
 
+func buildSystemToolStartupRows(items []systemtools.StartupItem, query string, filter systemToolStartupFilter) []systemToolStartupRow {
+	rows := make([]systemToolStartupRow, 0, len(items))
+	for _, item := range items {
+		if filter == systemToolRegistryStartup && item.Kind != "registry" {
+			continue
+		}
+		if filter == systemToolFolderStartup && item.Kind != "folder" {
+			continue
+		}
+		if query != "" {
+			haystack := strings.ToLower(item.Name + " " + item.Command + " " + item.Source)
+			if !strings.Contains(haystack, query) {
+				continue
+			}
+		}
+		rows = append(rows, systemToolStartupRow{item: item})
+	}
+	return rows
+}
+
+func (state *State) buildSystemToolServiceRows() []systemtools.Service {
+	tools := &state.systemTools
+	query := strings.ToLower(strings.TrimSpace(tools.serviceQuery.Text()))
+	rows := make([]systemtools.Service, 0, len(tools.services))
+	for _, service := range tools.services {
+		switch tools.serviceFilter {
+		case systemToolRunningServices:
+			if service.StateCode != 4 {
+				continue
+			}
+		case systemToolStoppedServices:
+			if service.StateCode != 1 {
+				continue
+			}
+		}
+		if query != "" {
+			haystack := strings.ToLower(service.Name + " " + service.DisplayName + " " + service.BinaryPath + " " + service.Account + " " + service.Description)
+			if !strings.Contains(haystack, query) {
+				continue
+			}
+		}
+		rows = append(rows, service)
+	}
+	return rows
+}
+
+func (state *State) selectedSystemToolService() (systemtools.Service, bool) {
+	tools := &state.systemTools
+	if !tools.servicePicked || tools.selectedService < 0 || tools.selectedService >= len(tools.serviceRows) {
+		return systemtools.Service{}, false
+	}
+	return tools.serviceRows[tools.selectedService], true
+}
+
+func (state *State) selectedSystemToolStartup() (systemtools.StartupItem, bool) {
+	tools := &state.systemTools
+	if !tools.startupPicked || tools.selectedStartup < 0 || tools.selectedStartup >= len(tools.startupRows) {
+		return systemtools.StartupItem{}, false
+	}
+	return tools.startupRows[tools.selectedStartup].item, true
+}
+
 func (state *State) keepSystemToolProcessSelection(pid uint32) uint32 {
 	if pid == 0 {
 		return 0
@@ -1218,6 +1459,8 @@ func (state *State) setSystemToolTab(tab systemToolTab) {
 	state.systemTools.processMenuPID = 0
 	state.systemTools.processList.Select(state.indexOfSystemToolProcess(state.systemTools.selectedPID))
 	state.systemTools.connectionList.Select(state.systemTools.selectedConnection)
+	state.systemTools.serviceList.Select(state.systemTools.selectedService)
+	state.systemTools.startupList.Select(state.systemTools.selectedStartup)
 }
 
 func (state *State) indexOfSystemToolProcess(pid uint32) int {
@@ -1269,6 +1512,41 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 		state.setSystemToolTab(systemToolFileLocks)
 	case id == hitSystemToolsTabConnections:
 		state.setSystemToolTab(systemToolConnections)
+	case id == hitSystemToolsTabServices:
+		state.setSystemToolTab(systemToolServices)
+	case id == hitSystemToolsTabStartup:
+		state.setSystemToolTab(systemToolStartup)
+	case id == hitSystemToolsTabHistory:
+		state.setSystemToolTab(systemToolHistory)
+	case id == hitSystemToolsServiceAll:
+		state.setSystemToolServiceFilter(systemToolAllServices)
+	case id == hitSystemToolsServiceRunning:
+		state.setSystemToolServiceFilter(systemToolRunningServices)
+	case id == hitSystemToolsServiceStopped:
+		state.setSystemToolServiceFilter(systemToolStoppedServices)
+	case id == hitSystemToolsStartupAll:
+		tools.startupFilter = systemToolAllStartup
+		tools.startupRows = buildSystemToolStartupRows(tools.startupItems, strings.TrimSpace(tools.startupQuery.Text()), tools.startupFilter)
+	case id == hitSystemToolsStartupRegistry:
+		tools.startupFilter = systemToolRegistryStartup
+		tools.startupRows = buildSystemToolStartupRows(tools.startupItems, strings.TrimSpace(tools.startupQuery.Text()), tools.startupFilter)
+	case id == hitSystemToolsStartupFolder:
+		tools.startupFilter = systemToolFolderStartup
+		tools.startupRows = buildSystemToolStartupRows(tools.startupItems, strings.TrimSpace(tools.startupQuery.Text()), tools.startupFilter)
+	case id == hitSystemToolsHistory5:
+		tools.historyRange = systemToolHistoryFiveMinutes
+	case id == hitSystemToolsHistoryHour:
+		tools.historyRange = systemToolHistoryHour
+	case id == hitSystemToolsHistoryDay:
+		tools.historyRange = systemToolHistoryDay
+	case id == hitSystemToolsHistoryWeek:
+		tools.historyRange = systemToolHistoryWeek
+	case id == hitSystemToolsStartupOpenDir:
+		if err := systemtools.OpenStartupFolder(); err != nil {
+			tools.startupActionErr = err.Error()
+		} else {
+			tools.startupActionErr = ""
+		}
 	case id == hitSystemToolsRefresh:
 		if !tools.jobRunning {
 			tools.last[tools.tab] = time.Time{}
@@ -1331,6 +1609,67 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 		}
 	case id.Scope() == hitSystemToolsConnectionRow:
 		state.selectSystemToolConnection(item(id))
+	case id.Scope() == hitSystemToolsServiceRow:
+		index := item(id)
+		if index >= 0 && index < len(tools.serviceRows) {
+			tools.selectedService = index
+			tools.servicePicked = true
+			tools.serviceActionErr = ""
+			tools.serviceList.Select(index)
+		}
+	case id == hitSystemToolsServiceStart:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("start", service.Name, "")
+		}
+	case id == hitSystemToolsServiceStop:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("stop", service.Name, "")
+		}
+	case id == hitSystemToolsServiceRestart:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("restart", service.Name, "")
+		}
+	case id == hitSystemToolsServiceAuto:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("config", service.Name, "auto")
+		}
+	case id == hitSystemToolsServiceManual:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("config", service.Name, "manual")
+		}
+	case id == hitSystemToolsServiceDisabled:
+		if service, ok := state.selectedSystemToolService(); ok {
+			state.startSystemToolServiceAction("config", service.Name, "disabled")
+		}
+	case id.Scope() == hitSystemToolsStartupRow:
+		index := item(id)
+		if index >= 0 && index < len(tools.startupRows) {
+			tools.selectedStartup = index
+			tools.startupPicked = true
+			tools.startupActionErr = ""
+			tools.startupList.Select(index)
+		}
+	case id == hitSystemToolsStartupOpen:
+		if startup, ok := state.selectedSystemToolStartup(); ok {
+			if err := systemtools.OpenStartupItem(startup); err != nil {
+				tools.startupActionErr = err.Error()
+			} else {
+				tools.startupActionErr = ""
+			}
+		}
+	case id == hitSystemToolsStartupEnable || id == hitSystemToolsStartupDisable:
+		if startup, ok := state.selectedSystemToolStartup(); ok {
+			enable := id == hitSystemToolsStartupEnable
+			if err := systemtools.SetStartupEnabled(startup, enable); err != nil {
+				tools.startupActionErr = err.Error()
+			} else {
+				tools.startupActionErr = ""
+				tools.last[systemToolStartup] = time.Time{}
+				if !tools.jobRunning {
+					state.startSystemToolScan(systemToolStartup)
+				}
+			}
+		}
 	case id.Scope() == hitSystemToolsLockerKill:
 		index := item(id)
 		if index >= 0 && index < len(tools.lockReport.Lockers) {
@@ -1345,6 +1684,57 @@ func (state *State) systemToolsClick(id gfx.ID) bool {
 		return false
 	}
 	return true
+}
+
+func (state *State) setSystemToolServiceFilter(filter systemToolServiceFilter) {
+	tools := &state.systemTools
+	if tools.serviceFilter == filter {
+		return
+	}
+	tools.serviceFilter = filter
+	tools.servicePicked = false
+	tools.selectedService = 0
+	tools.serviceList.Select(0)
+	tools.serviceRows = nil
+}
+
+func (state *State) startSystemToolServiceAction(kind, name, mode string) {
+	tools := &state.systemTools
+	if tools.serviceBusy != "" {
+		return
+	}
+	if tools.serviceResults == nil {
+		tools.serviceResults = make(chan string, 1)
+	}
+	tools.serviceBusy = name
+	tools.serviceActionErr = ""
+	invalidate := state.options.Invalidate
+	results := tools.serviceResults
+	failed := state.messages.SystemToolsFailed
+	go func() {
+		var err error
+		switch kind {
+		case "start":
+			err = systemtools.StartService(name)
+		case "stop":
+			err = systemtools.StopService(name)
+		case "restart":
+			err = systemtools.RestartService(name)
+		case "config":
+			err = systemtools.SetServiceStart(name, mode)
+		}
+		message := ""
+		if err != nil {
+			message = fmt.Sprintf("%s: %v", failed, err)
+		}
+		select {
+		case results <- message:
+		default:
+		}
+		if invalidate != nil {
+			invalidate()
+		}
+	}()
 }
 
 func (state *State) setSystemToolProcessView(view systemToolProcessView) {

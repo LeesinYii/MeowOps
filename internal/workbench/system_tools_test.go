@@ -34,6 +34,55 @@ func TestSystemToolsPageNavigationAndTabs(t *testing.T) {
 	}
 }
 
+func TestSystemToolsSecondStageTabsAndFilters(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.Click(hitSystemTools)
+	state.Click(hitSystemToolsTabServices)
+	if state.systemTools.tab != systemToolServices {
+		t.Fatalf("tab = %d, want services", state.systemTools.tab)
+	}
+	state.applySystemToolsSnapshot(systemToolsSnapshot{
+		kind: systemToolServices, at: time.Now(),
+		services: []systemtools.Service{
+			{Name: "Spooler", DisplayName: "Print Spooler", StateCode: 4, Status: "Running", PID: 1200, StartCode: 2},
+			{Name: "DiagTrack", DisplayName: "Diagnostics", StateCode: 1, Status: "Stopped", StartCode: 4},
+		},
+	})
+	state.systemTools.serviceFilter = systemToolRunningServices
+	if rows := state.buildSystemToolServiceRows(); len(rows) != 1 || rows[0].Name != "Spooler" {
+		t.Fatalf("running filter rows = %+v", rows)
+	}
+	state.Click(hitSystemToolsServiceStopped)
+	if rows := state.buildSystemToolServiceRows(); len(rows) != 1 || rows[0].Name != "DiagTrack" {
+		t.Fatalf("stopped filter rows = %+v", rows)
+	}
+	state.Click(hitSystemToolsTabStartup)
+	if state.systemTools.tab != systemToolStartup {
+		t.Fatalf("tab = %d, want startup", state.systemTools.tab)
+	}
+	state.applySystemToolsSnapshot(systemToolsSnapshot{
+		kind: systemToolStartup, at: time.Now(),
+		startup: []systemtools.StartupItem{
+			{Name: "Motty", Command: `C:\motty.exe`, Kind: "registry", Source: "HKCU Run", Enabled: true},
+			{Name: "Old", Command: `C:\old.exe`, Kind: "folder", Source: "Startup folder", Enabled: false},
+		},
+	})
+	state.systemTools.startupFilter = systemToolFolderStartup
+	state.systemTools.startupRows = buildSystemToolStartupRows(state.systemTools.startupItems, "", state.systemTools.startupFilter)
+	if len(state.systemTools.startupRows) != 1 || state.systemTools.startupRows[0].item.Name != "Old" {
+		t.Fatalf("folder startup rows = %+v", state.systemTools.startupRows)
+	}
+	state.Click(hitSystemToolsTabHistory)
+	if state.systemTools.tab != systemToolHistory {
+		t.Fatalf("tab = %d, want history", state.systemTools.tab)
+	}
+	state.Click(hitSystemToolsHistoryWeek)
+	if state.systemTools.historyRange != systemToolHistoryWeek {
+		t.Fatalf("history range = %d, want week", state.systemTools.historyRange)
+	}
+}
+
 func TestSystemToolsProcessSelectionAndKillConfirmation(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)

@@ -2,30 +2,35 @@ package workbench
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"motty/internal/perfhistory"
 	"motty/internal/systemtools"
 )
 
 const (
-	systemToolPIDWidth        = float32(52)
-	systemToolCPUWidth        = float32(58)
-	systemToolMemoryWidth     = float32(78)
-	systemToolReadWidth       = float32(88)
-	systemToolWriteWidth      = float32(88)
-	systemToolIOWidth         = float32(72)
-	systemToolGPUWidth        = float32(48)
-	systemToolThreadsWidth    = float32(48)
-	systemToolKindWidth       = float32(88)
-	systemToolProtoWidth      = float32(52)
-	systemToolAddrWidth       = float32(148)
-	systemToolStateWidth      = float32(92)
-	systemToolConnectionPID   = float32(48)
-	systemToolAggregateHeight = float32(22)
+	systemToolPIDWidth            = float32(52)
+	systemToolServiceStateWidth   = float32(86)
+	systemToolServiceStartWidth   = float32(118)
+	systemToolServiceAccountWidth = float32(158)
+	systemToolCPUWidth            = float32(58)
+	systemToolMemoryWidth         = float32(78)
+	systemToolReadWidth           = float32(88)
+	systemToolWriteWidth          = float32(88)
+	systemToolIOWidth             = float32(72)
+	systemToolGPUWidth            = float32(48)
+	systemToolThreadsWidth        = float32(48)
+	systemToolKindWidth           = float32(88)
+	systemToolProtoWidth          = float32(52)
+	systemToolAddrWidth           = float32(148)
+	systemToolStateWidth          = float32(92)
+	systemToolConnectionPID       = float32(48)
+	systemToolAggregateHeight     = float32(22)
 )
 
 // declareSystemToolsWorkspace declares the System tools page. On a target whose
@@ -57,6 +62,14 @@ func (state *State) declareSystemToolsWorkspace(c ui.C) {
 				ui.TextField(c, &state.systemTools.processQuery, m.SystemToolsSearch, m.SystemToolsSearch, ui.WithID(hitSystemToolsProcessSearch)).
 					Icon(lucideIcons[iconSearch]).Height(28).Grow(1).MaxWidth(360).MinWidth(140)
 			}
+			if state.systemTools.tab == systemToolServices {
+				ui.TextField(c, &state.systemTools.serviceQuery, m.SystemToolsSearchServices, m.SystemToolsSearchServices, ui.WithID(hitSystemToolsServiceSearch)).
+					Icon(lucideIcons[iconSearch]).Height(28).Grow(1).MaxWidth(360).MinWidth(140)
+			}
+			if state.systemTools.tab == systemToolStartup {
+				ui.TextField(c, &state.systemTools.startupQuery, m.SystemToolsSearchStartup, m.SystemToolsSearchStartup, ui.WithID(hitSystemToolsStartupSearch)).
+					Icon(lucideIcons[iconSearch]).Height(28).Grow(1).MaxWidth(360).MinWidth(140)
+			}
 			refreshWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsRefresh, false)
 			state.declareButtonSized(c, hitSystemToolsRefresh, m.SystemToolsRefresh, iconRefresh, false, false, true, toolbarFont, false).
 				Size(refreshWidth, 28)
@@ -77,6 +90,12 @@ func (state *State) declareSystemToolsWorkspace(c ui.C) {
 			state.declareSystemToolFileLocks(c)
 		case systemToolConnections:
 			state.declareSystemToolConnections(c)
+		case systemToolServices:
+			state.declareSystemToolServices(c)
+		case systemToolStartup:
+			state.declareSystemToolStartup(c)
+		case systemToolHistory:
+			state.declareSystemToolHistory(c)
 		default:
 			state.declareSystemToolProcesses(c)
 		}
@@ -85,11 +104,14 @@ func (state *State) declareSystemToolsWorkspace(c ui.C) {
 
 func (state *State) declareSystemToolsTabs(c ui.C) {
 	pal, m := state.pal, state.messages
-	ui.Row(c).Height(systemToolsTabHeight).Shrink(0).Gap(22).MarginSides(0, 0, 12, 0).Items(ui.Center).
+	ui.Row(c).Height(systemToolsTabHeight).Shrink(0).Gap(16).MarginSides(0, 0, 12, 0).Items(ui.Center).
 		Children(func() {
 			state.declareSystemToolsTab(c, hitSystemToolsTabProcesses, m.SystemToolsProcesses, systemToolProcesses)
+			state.declareSystemToolsTab(c, hitSystemToolsTabServices, m.SystemToolsServices, systemToolServices)
+			state.declareSystemToolsTab(c, hitSystemToolsTabStartup, m.SystemToolsStartup, systemToolStartup)
 			state.declareSystemToolsTab(c, hitSystemToolsTabFileLocks, m.SystemToolsFileLocks, systemToolFileLocks)
 			state.declareSystemToolsTab(c, hitSystemToolsTabConnections, m.SystemToolsConnections, systemToolConnections)
+			state.declareSystemToolsTab(c, hitSystemToolsTabHistory, m.SystemToolsHistory, systemToolHistory)
 		})
 	ui.Slot(c).Height(1).Shrink(0).FillWidth().Background(pal.line)
 }
@@ -134,6 +156,25 @@ func (state *State) declareSystemToolViewButton(c ui.C, id gfx.ID, label string,
 		width = 48
 	}
 	ui.Row(c).Height(24).Width(width).Shrink(0).Radius(4).Background(background).
+		Items(ui.Center).Justify(ui.Center).
+		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active}).Children(func() {
+		ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).Ellipsis()
+	})
+}
+
+func (state *State) declareSystemToolChip(c ui.C, id gfx.ID, label string, active bool) {
+	pal := state.pal
+	foreground := pal.muted
+	background := gfx.Color{}
+	if active {
+		foreground = pal.text
+		background = withAlpha(pal.accent, 0.16)
+	}
+	width := toolbarButtonWidth(c.Canvas(), label, false) + 14
+	if width < 48 {
+		width = 48
+	}
+	ui.Row(c).Height(26).Width(width).Shrink(0).Radius(4).Background(background).
 		Items(ui.Center).Justify(ui.Center).
 		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active}).Children(func() {
 		ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).Ellipsis()
@@ -607,6 +648,480 @@ func (state *State) declareSystemToolConnectionRow(item ui.ListRow) {
 		state.declareSystemToolCell(c, formatSystemEndpoint(connection.Local, connection.LocalPort), systemToolAddrWidth, false, pal.muted)
 		state.declareSystemToolCell(c, formatSystemEndpoint(connection.Remote, connection.RemotePort), systemToolAddrWidth, false, pal.muted)
 		state.declareSystemToolCell(c, connection.State, systemToolStateWidth, false, connectionStateColor(connection, pal))
+	})
+}
+
+func (state *State) declareSystemToolServices(c ui.C) {
+	pal, m := state.pal, state.messages
+	tools := &state.systemTools
+	query := strings.TrimSpace(tools.serviceQuery.Text())
+	if query != tools.serviceQueryShown {
+		tools.serviceQueryShown = query
+		tools.servicePicked = false
+		tools.selectedService = 0
+	}
+	rows := state.buildSystemToolServiceRows()
+	tools.serviceRows = rows
+	ui.Row(c).Height(34).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		text := fmt.Sprintf(m.SystemToolsServiceCountFmt, len(rows))
+		if tools.serviceActionErr != "" {
+			ui.Text(c, tools.serviceActionErr).FontSize(metrics.FontSizeS).Color(pal.danger).Ellipsis().Grow(1)
+		} else if tools.serviceBusy != "" {
+			ui.Text(c, fmt.Sprintf("%s %s…", m.SystemToolsLoading, tools.serviceBusy)).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis().Grow(1)
+		} else {
+			ui.Text(c, text).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis().Grow(1)
+		}
+		state.declareSystemToolChip(c, hitSystemToolsServiceAll, m.SystemToolsAll, tools.serviceFilter == systemToolAllServices)
+		state.declareSystemToolChip(c, hitSystemToolsServiceRunning, m.SystemToolsRunning, tools.serviceFilter == systemToolRunningServices)
+		state.declareSystemToolChip(c, hitSystemToolsServiceStopped, m.SystemToolsStopped, tools.serviceFilter == systemToolStoppedServices)
+	})
+	ui.Slot(c).Height(8).Shrink(0)
+	if len(rows) == 0 {
+		if tools.jobRunning {
+			state.declareSystemToolsEmpty(c, iconRefresh, m.SystemToolsLoading)
+		} else {
+			state.declareSystemToolsEmpty(c, iconSettings, m.SystemToolsNoServices)
+		}
+		return
+	}
+	if tools.serviceList.Selected() != tools.selectedService {
+		tools.serviceList.Select(tools.selectedService)
+	}
+	table := ui.Column(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().
+		Border(1, withAlpha(pal.line, 0.8)).Radius(radius.control).Clip()
+	table.Children(func() {
+		ui.Row(c).Height(36).Shrink(0).FillWidth().Gap(0).Items(ui.Center).
+			Background(pal.surfaceSoft).PadSides(0, 16, 0, 12).Children(func() {
+			state.declareSystemToolHeaderCell(c, m.SystemToolsName, 0)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsState, systemToolServiceStateWidth)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsStartType, systemToolServiceStartWidth)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsPID, systemToolPIDWidth)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsAccount, systemToolServiceAccountWidth)
+		})
+		ui.List(c, &tools.serviceList, len(rows), state.declareSystemToolServiceRow).
+			Grow(1).Shrink(1).MinHeight(0).FillWidth().
+			AlwaysScrollbars().ScrollbarSize(catalogBarGutter).Label(m.SystemToolsServices)
+	})
+	if service, ok := state.selectedSystemToolService(); ok {
+		state.declareSystemToolServiceDetails(c, service)
+	}
+}
+
+func (state *State) declareSystemToolServiceRow(item ui.ListRow) {
+	index := item.Index
+	c := item.C
+	tools := &state.systemTools
+	rows := tools.serviceRows
+	if index < 0 || index >= len(rows) {
+		return
+	}
+	service := rows[index]
+	pal := state.pal
+	selected := tools.servicePicked && index == tools.selectedService
+	background := pal.surface
+	if selected {
+		background = pal.surfaceHot
+	}
+	line := item.Element.Height(systemToolsRowHeight).FillWidth().Gap(0).Items(ui.Center).Background(background).
+		PadSides(0, 16, 0, 12).
+		HitWith(hitSystemToolsServiceRow.At(index), service.DisplayName, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected})
+	line.Children(func() {
+		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Items(ui.Center).Children(func() {
+			state.declareSystemToolServiceDot(c, service)
+			ui.Text(c, service.DisplayName).FontSize(metrics.FontSizeS + 1).Color(pal.text).Ellipsis().Grow(1).MinWidth(0)
+		})
+		state.declareSystemToolCell(c, state.systemToolServiceStatus(service), systemToolServiceStateWidth, false, serviceStatusColor(service, pal))
+		state.declareSystemToolCell(c, state.systemToolServiceStartType(service), systemToolServiceStartWidth, false, pal.muted)
+		state.declareSystemToolCell(c, fmt.Sprintf("%d", service.PID), systemToolPIDWidth, true, pal.muted)
+		state.declareSystemToolCell(c, service.Account, systemToolServiceAccountWidth, false, pal.muted)
+	})
+}
+
+func (state *State) declareSystemToolServiceDot(c ui.C, service systemtools.Service) {
+	ui.Slot(c).Width(8).Height(8).Shrink(0).Radius(4).Background(serviceStatusColor(service, state.pal))
+}
+
+func (state *State) declareSystemToolServiceDetails(c ui.C, service systemtools.Service) {
+	pal, m := state.pal, state.messages
+	tools := &state.systemTools
+	running := service.StateCode == 4
+	stopped := service.StateCode == 1
+	ui.Column(c).Height(168).Shrink(0).FillWidth().MarginSides(0, 0, 8, 0).
+		Background(pal.surface).Border(1, withAlpha(pal.line, 0.8)).Radius(radius.control).PadSides(14, 14, 10, 10).Children(func() {
+		ui.Row(c).Height(26).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			state.declareSystemToolServiceDot(c, service)
+			ui.Text(c, service.DisplayName).FontSize(metrics.FontSizeS + 2).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Grow(1)
+			ui.Text(c, service.Name).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+		})
+		state.declareSystemToolDetailRowLeft(c, m.SystemToolsState, state.systemToolServiceStatus(service)+" · "+state.systemToolServiceStartType(service))
+		if service.Account != "" {
+			state.declareSystemToolDetailRowLeft(c, m.SystemToolsAccount, service.Account)
+		}
+		if service.BinaryPath != "" {
+			state.declareSystemToolDetailRowLeft(c, m.SystemToolsPath, service.BinaryPath)
+		}
+		if service.Description != "" {
+			state.declareSystemToolDetailRowLeft(c, m.SystemToolsServiceDescription, service.Description)
+		}
+		ui.Slot(c).Grow(1).MinHeight(2)
+		ui.Row(c).Height(28).Shrink(0).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			startWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsStart, false)
+			state.declareButtonSized(c, hitSystemToolsServiceStart, m.SystemToolsStart, 0, false, true, stopped && tools.serviceBusy == "", toolbarFont, false).Size(startWidth, 26)
+			stopWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsStop, false)
+			state.declareButtonSized(c, hitSystemToolsServiceStop, m.SystemToolsStop, 0, false, true, running && tools.serviceBusy == "", toolbarFont, false).Size(stopWidth, 26)
+			restartWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsRestart, false)
+			state.declareButtonSized(c, hitSystemToolsServiceRestart, m.SystemToolsRestart, 0, false, true, running && tools.serviceBusy == "", toolbarFont, false).Size(restartWidth, 26)
+			ui.Slot(c).Grow(1)
+			autoWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsSetAutomatic, false)
+			state.declareButtonSized(c, hitSystemToolsServiceAuto, m.SystemToolsSetAutomatic, 0, false, false, tools.serviceBusy == "", toolbarFont, false).Size(autoWidth, 26)
+			manualWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsSetManual, false)
+			state.declareButtonSized(c, hitSystemToolsServiceManual, m.SystemToolsSetManual, 0, false, false, tools.serviceBusy == "", toolbarFont, false).Size(manualWidth, 26)
+			disableWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsDisable, false)
+			state.declareButtonSized(c, hitSystemToolsServiceDisabled, m.SystemToolsDisable, 0, false, true, tools.serviceBusy == "", toolbarFont, false).Size(disableWidth, 26)
+		})
+	})
+}
+
+func (state *State) systemToolServiceStatus(service systemtools.Service) string {
+	switch service.StateCode {
+	case 1:
+		return state.messages.SystemToolsStopped
+	case 2, 3, 5, 6:
+		return state.messages.SystemToolsLoading
+	case 4:
+		return state.messages.SystemToolsRunning
+	case 7:
+		return "Paused"
+	}
+	return service.Status
+}
+
+func (state *State) systemToolServiceStartType(service systemtools.Service) string {
+	switch service.StartCode {
+	case 2:
+		if strings.Contains(service.StartType, "Delayed") {
+			return state.messages.SystemToolsStartDelayed
+		}
+		return state.messages.SystemToolsStartAutomatic
+	case 3:
+		return state.messages.SystemToolsStartManual
+	case 4:
+		return state.messages.SystemToolsStartDisabled
+	}
+	return service.StartType
+}
+
+func serviceStatusColor(service systemtools.Service, pal *palette) gfx.Color {
+	switch service.StateCode {
+	case 4:
+		return pal.success
+	case 2, 3, 5, 6:
+		return pal.warning
+	case 1:
+		return pal.faint
+	}
+	return pal.muted
+}
+
+func (state *State) declareSystemToolStartup(c ui.C) {
+	pal, m := state.pal, state.messages
+	tools := &state.systemTools
+	query := strings.TrimSpace(tools.startupQuery.Text())
+	if query != tools.startupQueryShown {
+		tools.startupQueryShown = query
+		tools.startupRows = buildSystemToolStartupRows(tools.startupItems, query, tools.startupFilter)
+		tools.startupPicked = false
+		tools.selectedStartup = 0
+	}
+	ui.Row(c).Height(34).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		text := fmt.Sprintf(m.SystemToolsStartupCountFmt, len(tools.startupRows))
+		if tools.startupActionErr != "" {
+			ui.Text(c, tools.startupActionErr).FontSize(metrics.FontSizeS).Color(pal.danger).Ellipsis().Grow(1)
+		} else {
+			ui.Text(c, text).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis().Grow(1)
+		}
+		state.declareSystemToolChip(c, hitSystemToolsStartupAll, m.SystemToolsAll, tools.startupFilter == systemToolAllStartup)
+		state.declareSystemToolChip(c, hitSystemToolsStartupRegistry, m.SystemToolsRegistry, tools.startupFilter == systemToolRegistryStartup)
+		state.declareSystemToolChip(c, hitSystemToolsStartupFolder, m.SystemToolsStartupFolder, tools.startupFilter == systemToolFolderStartup)
+		width := toolbarButtonWidth(c.Canvas(), m.SystemToolsOpenStartupFolder, false)
+		state.declareButtonSized(c, hitSystemToolsStartupOpenDir, m.SystemToolsOpenStartupFolder, 0, false, false, true, toolbarFont, false).Size(width, 26)
+	})
+	ui.Slot(c).Height(8).Shrink(0)
+	if len(tools.startupRows) == 0 {
+		if tools.jobRunning {
+			state.declareSystemToolsEmpty(c, iconRefresh, m.SystemToolsLoading)
+		} else {
+			state.declareSystemToolsEmpty(c, iconPlay, m.SystemToolsNoStartup)
+		}
+		return
+	}
+	if tools.startupList.Selected() != tools.selectedStartup {
+		tools.startupList.Select(tools.selectedStartup)
+	}
+	table := ui.Column(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().
+		Border(1, withAlpha(pal.line, 0.8)).Radius(radius.control).Clip()
+	table.Children(func() {
+		ui.Row(c).Height(36).Shrink(0).FillWidth().Gap(0).Items(ui.Center).
+			Background(pal.surfaceSoft).PadSides(0, 16, 0, 12).Children(func() {
+			state.declareSystemToolHeaderCell(c, m.SystemToolsName, 0)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsState, 82)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsKind, 112)
+			state.declareSystemToolHeaderCell(c, m.SystemToolsSource, 132)
+		})
+		ui.List(c, &tools.startupList, len(tools.startupRows), state.declareSystemToolStartupRow).
+			Grow(1).Shrink(1).MinHeight(0).FillWidth().
+			AlwaysScrollbars().ScrollbarSize(catalogBarGutter).Label(m.SystemToolsStartup)
+	})
+	if startup, ok := state.selectedSystemToolStartup(); ok {
+		state.declareSystemToolStartupDetails(c, startup)
+	}
+}
+
+func (state *State) declareSystemToolStartupRow(item ui.ListRow) {
+	index := item.Index
+	c := item.C
+	tools := &state.systemTools
+	if index < 0 || index >= len(tools.startupRows) {
+		return
+	}
+	startup := tools.startupRows[index].item
+	pal := state.pal
+	selected := tools.startupPicked && index == tools.selectedStartup
+	background := pal.surface
+	if selected {
+		background = pal.surfaceHot
+	}
+	line := item.Element.Height(systemToolsRowHeight).FillWidth().Gap(0).Items(ui.Center).Background(background).
+		PadSides(0, 16, 0, 12).
+		HitWith(hitSystemToolsStartupRow.At(index), startup.Name, gfx.HitOptions{Role: gfx.RoleButton, Selected: selected})
+	line.Children(func() {
+		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Slot(c).Width(8).Height(8).Shrink(0).Radius(4).Background(systemToolStartupColor(startup, pal))
+			ui.Text(c, startup.Name).FontSize(metrics.FontSizeS + 1).Color(pal.text).Ellipsis().Grow(1).MinWidth(0)
+		})
+		state.declareSystemToolCell(c, state.systemToolStartupEnabled(startup), 82, false, systemToolStartupColor(startup, pal))
+		kind := state.messages.SystemToolsRegistry
+		if startup.Kind == "folder" {
+			kind = state.messages.SystemToolsStartupFolder
+		}
+		state.declareSystemToolCell(c, kind, 112, false, pal.muted)
+		state.declareSystemToolCell(c, state.systemToolStartupSource(startup), 132, false, pal.muted)
+	})
+}
+
+func (state *State) declareSystemToolStartupDetails(c ui.C, startup systemtools.StartupItem) {
+	pal, m := state.pal, state.messages
+	ui.Column(c).Height(150).Shrink(0).FillWidth().MarginSides(0, 0, 8, 0).
+		Background(pal.surface).Border(1, withAlpha(pal.line, 0.8)).Radius(radius.control).PadSides(14, 14, 10, 10).Children(func() {
+		ui.Row(c).Height(26).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Slot(c).Width(8).Height(8).Shrink(0).Radius(4).Background(systemToolStartupColor(startup, pal))
+			ui.Text(c, startup.Name).FontSize(metrics.FontSizeS + 2).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Grow(1)
+			ui.Text(c, state.systemToolStartupSource(startup)).FontSize(metrics.FontSizeS).Color(pal.muted).Shrink(0)
+		})
+		state.declareSystemToolDetailRowLeft(c, m.SystemToolsState, state.systemToolStartupEnabled(startup))
+		state.declareSystemToolDetailRowLeft(c, m.SystemToolsCommand, startup.Command)
+		if startup.Path != "" {
+			state.declareSystemToolDetailRowLeft(c, m.SystemToolsPath, startup.Path)
+		}
+		ui.Slot(c).Grow(1).MinHeight(2)
+		ui.Row(c).Height(28).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			width := toolbarButtonWidth(c.Canvas(), m.SystemToolsOpenLocation, false)
+			state.declareButtonSized(c, hitSystemToolsStartupOpen, m.SystemToolsOpenLocation, 0, false, false, true, toolbarFont, false).Size(width, 26)
+			ui.Slot(c).Grow(1)
+			if startup.Enabled {
+				disableWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsDisableStartup, false)
+				state.declareButtonSized(c, hitSystemToolsStartupDisable, m.SystemToolsDisableStartup, 0, false, true, true, toolbarFont, false).Size(disableWidth, 26)
+			} else {
+				enableWidth := toolbarButtonWidth(c.Canvas(), m.SystemToolsEnableStartup, false)
+				state.declareButtonSized(c, hitSystemToolsStartupEnable, m.SystemToolsEnableStartup, 0, false, false, true, toolbarFont, false).Size(enableWidth, 26)
+			}
+		})
+	})
+}
+
+func (state *State) systemToolStartupEnabled(startup systemtools.StartupItem) string {
+	if startup.Enabled {
+		return state.messages.SystemToolsEnabled
+	}
+	return state.messages.SystemToolsDisabled
+}
+
+func (state *State) systemToolStartupSource(startup systemtools.StartupItem) string {
+	if startup.Kind == "folder" {
+		if startup.Source == "Common startup" {
+			return state.messages.SystemToolsCommonStartup
+		}
+		return state.messages.SystemToolsStartupFolder
+	}
+	return startup.Source
+}
+
+func systemToolStartupColor(startup systemtools.StartupItem, pal *palette) gfx.Color {
+	if startup.Enabled {
+		return pal.success
+	}
+	return pal.faint
+}
+
+func (state *State) declareSystemToolHistory(c ui.C) {
+	pal, m := state.pal, state.messages
+	tools := &state.systemTools
+	since := time.Now().Add(-tools.historyRange.duration())
+	samples := perfhistory.Samples(since)
+	if len(samples) < 2 {
+		state.declareSystemToolsEmpty(c, iconClock, m.SystemToolsHistoryEmpty)
+		return
+	}
+	ui.Row(c).Height(34).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, m.SystemToolsHistorySummary).FontSize(metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+		state.declareSystemToolChip(c, hitSystemToolsHistory5, m.SystemToolsRangeFiveMinutes, tools.historyRange == systemToolHistoryFiveMinutes)
+		state.declareSystemToolChip(c, hitSystemToolsHistoryHour, m.SystemToolsRangeHour, tools.historyRange == systemToolHistoryHour)
+		state.declareSystemToolChip(c, hitSystemToolsHistoryDay, m.SystemToolsRangeDay, tools.historyRange == systemToolHistoryDay)
+		state.declareSystemToolChip(c, hitSystemToolsHistoryWeek, m.SystemToolsRangeWeek, tools.historyRange == systemToolHistoryWeek)
+	})
+	ui.Row(c).Height(22).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf(m.SystemToolsHistorySamplesFmt, len(samples))).FontSize(metrics.FontSizeS - 1).Color(pal.faint).Shrink(0)
+		ui.Text(c, m.SystemToolsHistoryNote).FontSize(metrics.FontSizeS - 1).Color(pal.faint).Ellipsis().Grow(1)
+	})
+	ui.Slot(c).Height(6).Shrink(0)
+	if len(samples) < 2 {
+		state.declareSystemToolsEmpty(c, iconClock, m.SystemToolsHistoryEmpty)
+		return
+	}
+	value := func(sample perfhistory.Sample, metric int) float64 {
+		switch metric {
+		case 0:
+			return sample.CPU
+		case 1:
+			return float64(sample.Memory)
+		case 2:
+			return sample.Disk
+		}
+		return sample.Network
+	}
+	format := func(value float64, metric int) string {
+		switch metric {
+		case 0:
+			return formatSystemToolPercent(value)
+		case 1:
+			return formatSystemToolBytes(uint64(value))
+		}
+		return formatSystemToolRate(value)
+	}
+	rangeLayout := "15:04"
+	if tools.historyRange == systemToolHistoryDay || tools.historyRange == systemToolHistoryWeek {
+		rangeLayout = "01-02 15:04"
+	}
+	cards := []struct {
+		title string
+		tint  gfx.Color
+		scale float64
+	}{
+		{title: m.SystemToolsCPU, tint: pal.accent, scale: 100},
+		{title: m.SystemToolsMemory, tint: pal.warning, scale: 0},
+		{title: m.SystemToolsDisk, tint: pal.success, scale: 0},
+		{title: m.SystemToolsNetwork, tint: withAlpha(pal.accent, 0.62), scale: 0},
+	}
+	grid := ui.Column(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Gap(10)
+	grid.Children(func() {
+		for row := 0; row < 2; row++ {
+			ui.Row(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Gap(10).Children(func() {
+				for column := 0; column < 2; column++ {
+					index := row*2 + column
+					card := cards[index]
+					state.declareSystemToolHistoryCard(c, card.title, samples, value, format, index, card.scale, card.tint, rangeLayout)
+				}
+			})
+		}
+	})
+}
+
+func (state *State) declareSystemToolHistoryCard(c ui.C, title string, samples []perfhistory.Sample, value func(perfhistory.Sample, int) float64, format func(float64, int) string, metric int, fixedScale float64, tint gfx.Color, timeLayout string) {
+	pal, m := state.pal, state.messages
+	latest := value(samples[len(samples)-1], metric)
+	peak, total := 0.0, 0.0
+	values := make([]float64, len(samples))
+	for index, sample := range samples {
+		values[index] = value(sample, metric)
+		peak = math.Max(peak, values[index])
+		total += values[index]
+	}
+	average := total / float64(len(samples))
+	scale := fixedScale
+	if scale == 0 {
+		scale = math.Max(peak*1.15, 1)
+	}
+	series := downsampleSystemToolHistory(values, 360)
+	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).MinHeight(0).PadSides(12, 12, 8, 8).
+		Background(pal.surface).Border(1, withAlpha(pal.line, 0.7)).Radius(radius.control).Children(func() {
+		ui.Row(c).Height(20).Shrink(0).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.text).Shrink(0)
+			ui.Slot(c).Grow(1)
+			ui.Text(c, m.SystemToolsCurrent+" "+format(latest, metric)).FontSize(metrics.FontSizeS).Color(tint).Shrink(0)
+		})
+		ui.Row(c).Height(18).Shrink(0).FillWidth().Gap(12).Items(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("%s %s", m.SystemToolsAverage, format(average, metric))).FontSize(metrics.FontSizeS - 1).Color(pal.muted).Shrink(0)
+			ui.Text(c, fmt.Sprintf("%s %s", m.SystemToolsPeak, format(peak, metric))).FontSize(metrics.FontSizeS - 1).Color(pal.faint).Shrink(0)
+		})
+		ui.Slot(c).Grow(1).Shrink(1).MinHeight(20).FillWidth().Draw(func(d *ui.DrawContext) {
+			paintSystemToolHistoryChart(d, series, scale, tint)
+		})
+		ui.Row(c).Height(16).Shrink(0).FillWidth().Gap(4).Items(ui.Center).Children(func() {
+			ui.Text(c, samples[0].At.Local().Format(timeLayout)).FontSize(metrics.FontSizeS - 2).Color(pal.faint).Shrink(0)
+			ui.Slot(c).Grow(1)
+			ui.Text(c, samples[len(samples)-1].At.Local().Format(timeLayout)).FontSize(metrics.FontSizeS - 2).Color(pal.faint).Shrink(0)
+		})
+	})
+}
+
+func downsampleSystemToolHistory(values []float64, limit int) []float64 {
+	if len(values) <= limit {
+		return values
+	}
+	buckets := (len(values) + limit - 1) / limit
+	out := make([]float64, 0, limit)
+	for start := 0; start < len(values); start += buckets {
+		end := min(len(values), start+buckets)
+		sum := 0.0
+		for _, value := range values[start:end] {
+			sum += value
+		}
+		out = append(out, sum/float64(end-start))
+	}
+	return out
+}
+
+func paintSystemToolHistoryChart(d *ui.DrawContext, values []float64, scale float64, tint gfx.Color) {
+	area := d.Rect
+	if area.Width < 8 || area.Height < 8 || len(values) < 2 || scale <= 0 {
+		return
+	}
+	for _, fraction := range []float32{0.25, 0.5, 0.75} {
+		y := area.Height * fraction
+		d.Canvas.Fill(gfx.Rect{X: area.X, Y: area.Y + y, Width: area.Width, Height: 1},
+			withAlpha(tint, 0.08))
+	}
+	builder := d.Canvas.PathBuilder()
+	step := area.Width / float32(len(values)-1)
+	for index, value := range values {
+		x := step * float32(index)
+		ratio := math.Min(1, math.Max(0, value/scale))
+		y := area.Height - area.Height*float32(ratio)
+		if index == 0 {
+			builder.MoveTo(x, y)
+			continue
+		}
+		builder.LineTo(x, y)
+	}
+	d.Canvas.DrawPath(builder.Path(area.Width, area.Height), area, gfx.PathStyle{
+		Stroke: withAlpha(tint, 0.95), StrokeWidth: 1.6, Cap: gfx.CapRound, Join: gfx.JoinRound,
+	})
+}
+
+func (state *State) declareSystemToolDetailRowLeft(c ui.C, label, value string) {
+	ui.Row(c).Height(26).Shrink(0).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+		ui.Text(c, label).Width(72).Shrink(0).FontSize(metrics.FontSizeS).Color(state.pal.muted).Ellipsis()
+		ui.Text(c, value).FontSize(metrics.FontSizeS).Color(state.pal.text).Ellipsis().Grow(1).MinWidth(0)
 	})
 }
 

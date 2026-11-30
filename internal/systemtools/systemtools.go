@@ -91,6 +91,48 @@ type Locker struct {
 	CreateTime int64  // unix milliseconds
 }
 
+// Service is one Windows service as the Services page shows it. Status is the
+// one-word state (Running, Stopped, ...), StartType is the configured launch
+// mode (Automatic, Manual, Disabled, ...).
+type Service struct {
+	Name        string
+	DisplayName string
+	Status      string
+	StateCode   uint32
+	StartType   string
+	StartCode   uint32
+	PID         uint32
+	Account     string
+	BinaryPath  string
+	Description string
+	Delayed     bool
+}
+
+// StartupItem is one program Windows launches at sign-in, from a Run key or a
+// Startup folder.
+type StartupItem struct {
+	Name    string
+	Command string
+	Kind    string // "registry" or "folder"
+	Source  string
+	Enabled bool
+	// Path is the file behind a Startup-folder entry, empty for registry values.
+	Path string
+}
+
+// MachineState is one whole-machine sample used by the history page. Disk and
+// network counters are cumulative; the history writer turns them into rates.
+type MachineState struct {
+	CPUPercent  float64
+	MemoryUsed  uint64
+	MemoryTotal uint64
+	DiskRead    uint64
+	DiskWrite   uint64
+	NetReceived uint64
+	NetSent     uint64
+	GPUPercent  float64
+}
+
 // LockReport is what one lookup found.
 type LockReport struct {
 	Lockers      []Locker

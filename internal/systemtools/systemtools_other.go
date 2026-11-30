@@ -41,3 +41,23 @@ func SetProcessEfficiency(uint32, bool) error { return ErrUnsupported }
 func SuspendProcess(uint32) error { return ErrUnsupported }
 
 func ResumeProcess(uint32) error { return ErrUnsupported }
+
+func Services() ([]Service, error) { return nil, ErrUnsupported }
+
+func StartupItems() ([]StartupItem, error) { return nil, ErrUnsupported }
+
+func StartService(string) error { return ErrUnsupported }
+
+func StopService(string) error { return ErrUnsupported }
+
+func RestartService(string) error { return ErrUnsupported }
+
+func SetServiceStart(string, string) error { return ErrUnsupported }
+
+func OpenStartupItem(StartupItem) error { return ErrUnsupported }
+
+func OpenStartupFolder() error { return ErrUnsupported }
+
+func SetStartupEnabled(StartupItem, bool) error { return ErrUnsupported }
+
+func MachineSample() (MachineState, error) { return MachineState{}, ErrUnsupported }
