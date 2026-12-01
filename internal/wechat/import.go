@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -83,9 +84,28 @@ type chatMeta struct {
 	Members int    `json:"members"`
 }
 
-// ImportDir rebuilds the archive from an exporter directory. It replaces the
-// archive's contents, so a half-written export never mixes with an old one.
+// ImportProgress is one step of an incremental import. The UI reads it while
+// ImportDirWithProgress runs in a worker, so a phase can finish without the
+// next phase having started yet.
+type ImportProgress struct {
+	Phase  string
+	Detail string
+	Done   int
+	Total  int
+	Reused bool
+}
+
+// ImportDir refreshes the archive from an exporter directory. Sources whose
+// fingerprints are unchanged are skipped; the final counts always come from the
+// archive, so a skipped source still reports its real size.
 func (a *Archive) ImportDir(ctx context.Context, dir string) (Stats, error) {
+	return a.ImportDirWithProgress(ctx, dir, nil)
+}
+
+// ImportDirWithProgress incrementally refreshes the archive. A source whose
+// fingerprint has not changed is skipped; a different export directory clears
+// the old archive first, because the two exports describe different accounts.
+func (a *Archive) ImportDirWithProgress(ctx context.Context, dir string, progress func(ImportProgress)) (Stats, error) {
 	var stats Stats
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -108,46 +128,68 @@ func (a *Archive) ImportDir(ctx context.Context, dir string) (Stats, error) {
 		return stats, fmt.Errorf("%w: %s", ErrNoSource, dir)
 	}
 
-	tx, err := a.db.BeginTx(ctx, nil)
-	if err != nil {
-		return stats, err
-	}
-	defer tx.Rollback()
-	for _, table := range []string{"messages", "voices", "articles", "sessions", "meta"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+	previous := strings.TrimSpace(a.meta(ctx, "export_dir"))
+	if previous != "" && !strings.EqualFold(filepath.Clean(previous), filepath.Clean(dir)) {
+		if err := a.clearArchive(ctx); err != nil {
 			return stats, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return stats, err
+		previous = ""
 	}
 
 	if hasArticles {
-		n, err := a.importArticles(ctx, articlesPath)
-		if err != nil {
-			return stats, fmt.Errorf("articles: %w", err)
+		stamp := fileStamp(articlesPath)
+		if previous != "" && a.meta(ctx, "articles_stamp") == stamp {
+			stats.Skipped = append(stats.Skipped, "articles unchanged")
+			reportProgress(progress, ImportProgress{Phase: "articles", Detail: "unchanged", Total: 1, Done: 1, Reused: true})
+		} else {
+			n, err := a.importArticles(ctx, articlesPath, progress)
+			if err != nil {
+				return stats, fmt.Errorf("articles: %w", err)
+			}
+			stats.Articles = n
+			if err := a.putMeta(ctx, "articles_stamp", stamp); err != nil {
+				return stats, err
+			}
 		}
-		stats.Articles = n
 	} else {
 		stats.Skipped = append(stats.Skipped, "wechat-articles.json")
 	}
 
 	if hasChat {
-		n, sessions, media, err := a.importChats(ctx, chatDir)
-		if err != nil {
-			return stats, fmt.Errorf("chat: %w", err)
+		stamp := dirStamp(chatDir, "*.html")
+		if previous != "" && a.meta(ctx, "chat_stamp") == stamp {
+			stats.Skipped = append(stats.Skipped, "chat-export unchanged")
+			reportProgress(progress, ImportProgress{Phase: "chat", Detail: "unchanged", Total: 1, Done: 1, Reused: true})
+		} else {
+			n, sessions, media, err := a.importChats(ctx, chatDir, progress)
+			if err != nil {
+				return stats, fmt.Errorf("chat: %w", err)
+			}
+			stats.Messages, stats.Sessions, stats.Media = n, sessions, media
+			if err := a.putMeta(ctx, "chat_stamp", stamp); err != nil {
+				return stats, err
+			}
 		}
-		stats.Messages, stats.Sessions, stats.Media = n, sessions, media
 	} else {
 		stats.Skipped = append(stats.Skipped, "chat-export")
 	}
 
 	if hasVoice {
-		n, err := a.importVoices(ctx, filepath.Join(dir, "voice"))
-		if err != nil {
-			return stats, fmt.Errorf("voice: %w", err)
+		stamp := fileStamp(voiceManifestPath) + "|" + fileStamp(filepath.Join(dir, "voice", "asr.json")) +
+			"|" + treeStamp(filepath.Join(dir, "voice", "wav"), ".wav")
+		if previous != "" && a.meta(ctx, "voice_stamp") == stamp {
+			stats.Skipped = append(stats.Skipped, "voice/manifest.json unchanged")
+			reportProgress(progress, ImportProgress{Phase: "voice", Detail: "unchanged", Total: 1, Done: 1, Reused: true})
+		} else {
+			n, err := a.importVoices(ctx, filepath.Join(dir, "voice"), progress)
+			if err != nil {
+				return stats, fmt.Errorf("voice: %w", err)
+			}
+			stats.Voices = n
+			if err := a.putMeta(ctx, "voice_stamp", stamp); err != nil {
+				return stats, err
+			}
 		}
-		stats.Voices = n
 	} else {
 		stats.Skipped = append(stats.Skipped, "voice/manifest.json")
 	}
@@ -165,10 +207,109 @@ func (a *Archive) ImportDir(ctx context.Context, dir string) (Stats, error) {
 	if err := a.putMeta(ctx, "voice_source_dir", filepath.Join(dir, "voice")); err != nil {
 		return stats, err
 	}
+	counts, err := a.archiveCounts(ctx)
+	if err != nil {
+		return stats, err
+	}
+	counts.Skipped = stats.Skipped
+	reportProgress(progress, ImportProgress{Phase: "done", Done: 1, Total: 1})
+	return counts, nil
+}
+
+func (a *Archive) clearArchive(ctx context.Context) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"messages", "voices", "articles", "sessions", "meta"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (a *Archive) archiveCounts(ctx context.Context) (Stats, error) {
+	var stats Stats
+	queries := []struct {
+		query string
+		dest  *int
+	}{
+		{`SELECT COUNT(*) FROM articles`, &stats.Articles},
+		{`SELECT COUNT(*) FROM sessions`, &stats.Sessions},
+		{`SELECT COUNT(*) FROM messages`, &stats.Messages},
+		{`SELECT COUNT(*) FROM voices`, &stats.Voices},
+		{`SELECT COUNT(*) FROM messages WHERE media_path <> ''`, &stats.Media},
+	}
+	for _, entry := range queries {
+		if err := a.db.QueryRowContext(ctx, entry.query).Scan(entry.dest); err != nil {
+			return stats, err
+		}
+	}
 	return stats, nil
 }
 
-func (a *Archive) importArticles(ctx context.Context, path string) (int, error) {
+func reportProgress(progress func(ImportProgress), value ImportProgress) {
+	if progress != nil {
+		progress(value)
+	}
+}
+
+func fileStamp(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d|%d", info.Size(), info.ModTime().UnixNano())
+}
+
+func dirStamp(dir, pattern string) string {
+	files, err := filepath.Glob(filepath.Join(dir, pattern))
+	if err != nil {
+		return ""
+	}
+	return stampFiles(files, "")
+}
+
+func treeStamp(root, extension string) string {
+	var files []string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(path), extension) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if len(files) == 0 {
+		return ""
+	}
+	return stampFiles(files, root)
+}
+
+func stampFiles(files []string, root string) string {
+	sort.Strings(files)
+	var builder strings.Builder
+	for _, path := range files {
+		name := path
+		if root != "" {
+			if relative, err := filepath.Rel(root, path); err == nil {
+				name = relative
+			}
+		}
+		builder.WriteString(filepath.ToSlash(name))
+		builder.WriteByte('|')
+		builder.WriteString(fileStamp(path))
+		builder.WriteByte('\n')
+	}
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(builder.String()))
+	return fmt.Sprintf("%d|%x", len(files), hash.Sum64())
+}
+
+func (a *Archive) importArticles(ctx context.Context, path string, progress func(ImportProgress)) (int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -179,6 +320,7 @@ func (a *Archive) importArticles(ctx context.Context, path string) (int, error) 
 	if err := dec.Decode(&rows); err != nil {
 		return 0, err
 	}
+	reportProgress(progress, ImportProgress{Phase: "articles", Detail: filepath.Base(path), Total: len(rows)})
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -213,21 +355,26 @@ func (a *Archive) importArticles(ctx context.Context, path string) (int, error) 
 		}
 		written++
 		seen++
+		if written&255 == 0 {
+			reportProgress(progress, ImportProgress{Phase: "articles", Detail: filepath.Base(path), Total: len(rows), Done: written})
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	_ = seen
+	reportProgress(progress, ImportProgress{Phase: "articles", Detail: filepath.Base(path), Total: len(rows), Done: len(rows)})
 	return written, nil
 }
 
-func (a *Archive) importChats(ctx context.Context, dir string) (msgs, sessions, media int, err error) {
+func (a *Archive) importChats(ctx context.Context, dir string, progress func(ImportProgress)) (msgs, sessions, media int, err error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.html"))
 	if err != nil {
 		return 0, 0, 0, err
 	}
 	sort.Strings(files)
-	for _, path := range files {
+	reportProgress(progress, ImportProgress{Phase: "chat", Total: len(files)})
+	for fileIndex, path := range files {
 		meta, messages, parseErr := parseChatHTML(path)
 		if parseErr != nil {
 			continue
@@ -270,6 +417,7 @@ func (a *Archive) importChats(ctx context.Context, dir string) (msgs, sessions, 
 			}
 			msgs++
 		}
+		reportProgress(progress, ImportProgress{Phase: "chat", Detail: filepath.Base(path), Total: len(files), Done: fileIndex + 1})
 	}
 	return msgs, sessions, media, nil
 }
@@ -410,7 +558,7 @@ func (a *Archive) insertMessage(ctx context.Context, sessionID string, message c
 	return err
 }
 
-func (a *Archive) importVoices(ctx context.Context, dir string) (int, error) {
+func (a *Archive) importVoices(ctx context.Context, dir string, progress func(ImportProgress)) (int, error) {
 	manifestFile, err := os.Open(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return 0, err
@@ -420,6 +568,7 @@ func (a *Archive) importVoices(ctx context.Context, dir string) (int, error) {
 	if err := json.NewDecoder(manifestFile).Decode(&manifest); err != nil {
 		return 0, err
 	}
+	reportProgress(progress, ImportProgress{Phase: "voice", Total: len(manifest.Items)})
 	asr := map[int64]voiceASR{}
 	asrByLine := map[string]voiceASR{}
 	if asrFile, err := os.Open(filepath.Join(dir, "asr.json")); err == nil {
@@ -464,7 +613,10 @@ func (a *Archive) importVoices(ctx context.Context, dir string) (int, error) {
 		if entry.RowID == 0 {
 			continue
 		}
-		wav := filepath.Join(dir, filepath.FromSlash(entry.WAV))
+		wav := filepath.Join(dir, "wav", filepath.FromSlash(entry.WAV))
+		if filepath.IsAbs(entry.WAV) {
+			wav = entry.WAV
+		}
 		present := false
 		if info, err := os.Stat(wav); err == nil && !info.IsDir() {
 			present = true
@@ -497,10 +649,14 @@ func (a *Archive) importVoices(ctx context.Context, dir string) (int, error) {
 			return 0, err
 		}
 		written++
+		if written%50 == 0 {
+			reportProgress(progress, ImportProgress{Phase: "voice", Total: len(manifest.Items), Done: written})
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	reportProgress(progress, ImportProgress{Phase: "voice", Total: len(manifest.Items), Done: len(manifest.Items)})
 	return written, nil
 }
 

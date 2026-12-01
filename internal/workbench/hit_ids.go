@@ -80,6 +80,7 @@ var (
 	hitWeChatSearchArticles = tree.Sub(wechatHits, tree.Name("search-article"))
 	hitWeChatSearchVoices   = tree.Sub(wechatHits, tree.Name("search-voice"))
 	hitWeChatArticleSource  = tree.Sub(wechatHits, tree.Name("article-source"))
+	hitWeChatMessageVoice   = tree.Sub(wechatHits, tree.Name("message-voice"))
 
 	hitWeChatSessionSearch = tree.ID(wechatHits, "session-search")
 	hitWeChatMessageSearch = tree.ID(wechatHits, "message-search")

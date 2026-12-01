@@ -69,9 +69,7 @@ func (state *State) declareWeChatWorkspace(c ui.C) {
 			ui.Text(c, wechatState.status).FontSize(11).Color(statusColor).Height(22).Shrink(0).Ellipsis()
 		}
 		if wechatState.importing {
-			elapsed := time.Since(wechatState.importStarted).Round(time.Second)
-			ui.Text(c, fmt.Sprintf(state.wechatText2("Importing the archive… %s", "正在建立档案… %s"), elapsed)).
-				FontSize(11).Color(pal.muted).Height(20).Shrink(0)
+			state.declareWeChatImportProgress(c)
 		}
 
 		if wechatState.loadErr != "" {
@@ -126,6 +124,58 @@ func (state *State) declareWeChatTab(c ui.C, id gfx.ID, label string, tab wechat
 	})
 }
 
+func (state *State) declareWeChatImportProgress(c ui.C) {
+	wechatState := &state.wechat
+	pal := state.pal
+	label, detail := state.wechatImportLabel(wechatState.progress)
+	done, total := wechatState.progress.Done, wechatState.progress.Total
+	fraction := float32(0)
+	if total > 0 {
+		fraction = float32(done) / float32(total)
+	}
+	if fraction > 1 {
+		fraction = 1
+	}
+	if fraction < 0 {
+		fraction = 0
+	}
+	percent := int(fraction * 100)
+	ui.Row(c).Height(30).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
+		ui.Text(c, detail).FontSize(11).Color(pal.muted).Grow(1).MinWidth(0).Ellipsis()
+		ui.Row(c).Width(190).Height(6).Shrink(0).Radius(3).Background(pal.line).Children(func() {
+			width := float32(190) * fraction
+			if width > 0 && width < 2 {
+				width = 2
+			}
+			ui.Slot(c).Width(width).Height(6).Shrink(0).Radius(3).Background(pal.accent)
+		})
+		ui.Text(c, fmt.Sprintf("%s %d%%", label, percent)).FontSize(10).Color(pal.muted).Shrink(0)
+	})
+}
+
+func (state *State) wechatImportLabel(progress wechat.ImportProgress) (string, string) {
+	switch progress.Phase {
+	case "articles":
+		if progress.Reused {
+			return state.wechatText2("Articles current", "文章已是最新"), state.wechatText2("Skipping unchanged articles", "文章未变化，跳过")
+		}
+		return state.wechatText2("Articles", "文章"), fmt.Sprintf(state.wechatText2("Reading %s · %d / %d", "读取 %s · %d / %d"), progress.Detail, progress.Done, progress.Total)
+	case "chat":
+		if progress.Reused {
+			return state.wechatText2("Chats current", "聊天已是最新"), state.wechatText2("Skipping unchanged chat export", "聊天导出未变化，跳过")
+		}
+		return state.wechatText2("Chats", "聊天"), fmt.Sprintf(state.wechatText2("Reading %s · %d / %d", "读取 %s · %d / %d"), progress.Detail, progress.Done, progress.Total)
+	case "voice":
+		if progress.Reused {
+			return state.wechatText2("Voice current", "语音已是最新"), state.wechatText2("Skipping unchanged voice manifest", "语音清单未变化，跳过")
+		}
+		return state.wechatText2("Voice", "语音"), fmt.Sprintf(state.wechatText2("Linking clips · %d / %d", "关联语音 · %d / %d"), progress.Done, progress.Total)
+	case "done":
+		return state.wechatText2("Done", "完成"), state.wechatText2("Refreshing the page", "正在刷新页面")
+	}
+	return state.wechatText2("Preparing", "准备中"), state.wechatText2("Checking the export folder", "检查导出目录")
+}
+
 func (state *State) wechatEmpty(c ui.C, icon uint8, text string) {
 	pal := state.pal
 	ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Items(ui.Center).Justify(ui.Center).Children(func() {
@@ -140,6 +190,14 @@ func (state *State) declareWeChatOverview(c ui.C) {
 	if wechatState.overview.Sessions == 0 && wechatState.overview.Articles == 0 && wechatState.overview.Voices == 0 {
 		ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Items(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Icon(c, lucideIcons[iconWeChat]).Size(32, 32).Color(pal.faint)
+			if wechatState.importing {
+				ui.Text(c, state.wechatText2("Building the local archive…", "正在建立本地档案…")).
+					FontSize(15).Weight(gfx.WeightSemibold).Color(pal.text).MarginSides(10, 0, 0, 0)
+				ui.Text(c, state.wechatText2("Progress is shown above; you can keep using the rest of Motty.",
+					"导入进度显示在页头上方，期间可以继续使用 Motty 的其他功能。")).
+					FontSize(12).Color(pal.muted).MarginSides(4, 0, 0, 0).Ellipsis().MaxWidth(560)
+				return
+			}
 			ui.Text(c, state.wechatText2("No WeChat archive yet.", "还没有微信档案。")).
 				FontSize(15).Weight(gfx.WeightSemibold).Color(pal.text).MarginSides(10, 0, 0, 0)
 			ui.Text(c, state.wechatText2("Choose the folder that holds wechat-articles.json, chat-export and voice.",
@@ -393,10 +451,80 @@ func (state *State) declareWeChatMessageRow(row ui.ListRow) {
 					ui.Wrap(row.C, message.Transcript).FontSize(11).Color(pal.muted)
 				})
 			}
+			if message.Kind == "voice" {
+				state.declareWeChatMessageVoice(row.C, row.Index, message)
+			}
+			if message.MediaLocal && message.MediaPath != "" &&
+				(message.MediaKind == "image" || message.Kind == "image" || message.MediaKind == "sticker") {
+				state.declareWeChatMessageImage(row.C, message)
+			}
 			if message.MediaPath != "" || message.MediaKind != "" {
 				state.declareWeChatMediaLine(row.C, message)
 			}
 		})
+	})
+}
+
+func (state *State) declareWeChatMessageImage(c ui.C, message wechat.Message) {
+	pal := state.pal
+	bitmap, status := state.wechatThumbnail(message.MediaPath)
+	switch status {
+	case "ok":
+		width, height := wechatThumbnailSize(bitmap.Width, bitmap.Height)
+		ui.Column(c).Width(float32(width)).Height(float32(height)).Shrink(0).
+			Radius(6).Clip().MarginSides(4, 0, 4, 0).Children(func() {
+			ui.Image(c, bitmap).Size(float32(width), float32(height))
+		})
+	case "loading":
+		ui.Row(c).Width(150).Height(74).Shrink(0).Radius(6).Border(1, pal.line).
+			Background(withAlpha(pal.surfaceSoft, 0.8)).Items(ui.Center).Justify(ui.Center).
+			MarginSides(4, 0, 4, 0).Children(func() {
+			ui.Icon(c, lucideIcons[iconImage]).Size(18, 18).Color(pal.faint)
+		})
+	default:
+		ui.Text(c, state.wechatText2("Thumbnail unavailable", "缩略图不可用")).FontSize(9).Color(pal.faint).
+			MarginSides(4, 0, 2, 0).Ellipsis()
+	}
+}
+
+func (state *State) declareWeChatMessageVoice(c ui.C, rowIndex int, message wechat.Message) {
+	voice, ok := state.wechatVoiceForMessage(message)
+	if !ok {
+		return
+	}
+	pal := state.pal
+	playing := state.wechat.audioVoice == voice.ID
+	playLabel := state.wechatText2("Play", "播放")
+	if playing {
+		playLabel = state.wechatText2("Stop", "停止")
+	}
+	durationMS := message.DurationMS
+	if durationMS <= 0 {
+		durationMS = voice.DurationMS
+	}
+	ui.Row(c).Height(30).Shrink(0).Gap(8).MarginSides(4, 0, 2, 0).Items(ui.Center).Children(func() {
+		icon := uint8(iconPlay)
+		if playing {
+			icon = iconStop
+		}
+		ui.Row(c).Width(24).Height(24).Shrink(0).Radius(12).Background(withAlpha(pal.accent, 0.14)).
+			Items(ui.Center).Justify(ui.Center).
+			HitWith(hitWeChatMessageVoice.At(rowIndex), playLabel, gfx.HitOptions{Role: gfx.RoleButton, Selected: playing}).
+			Children(func() {
+				ui.Icon(c, lucideIcons[icon]).Size(13, 13).Color(pal.accent)
+			})
+		ui.Row(c).Width(92).Height(4).Shrink(0).Radius(2).Background(pal.line).Children(func() {
+			width := float32(0)
+			if playing && state.wechat.audioDuration > 0 {
+				elapsed := time.Since(state.wechat.audioStarted)
+				width = float32(92) * float32(elapsed.Milliseconds()) / float32(state.wechat.audioDuration)
+			}
+			if width > 92 {
+				width = 92
+			}
+			ui.Slot(c).Width(width).Height(4).Shrink(0).Radius(2).Background(pal.accent)
+		})
+		ui.Text(c, wechatDuration(durationMS)).FontSize(9).Color(pal.muted).Shrink(0)
 	})
 }
 
@@ -409,7 +537,11 @@ func (state *State) declareWeChatMediaLine(c ui.C, message wechat.Message) {
 	if message.MediaWidth > 0 && message.MediaHeight > 0 {
 		label += fmt.Sprintf(" · %dx%d", message.MediaWidth, message.MediaHeight)
 	}
-	if !message.MediaLocal {
+	voiceLinked := false
+	if message.Kind == "voice" {
+		_, voiceLinked = state.wechatVoiceForMessage(message)
+	}
+	if !message.MediaLocal && !voiceLinked {
 		label += " · " + state.wechatText2("no local file", "本地无原件")
 	}
 	ui.Row(c).Height(18).Gap(6).Items(ui.Center).Children(func() {
@@ -706,6 +838,21 @@ func (state *State) declareWeChatVoicePreview(c ui.C, voice wechat.Voice) {
 			})
 			if state.wechat.audioStatus != "" {
 				ui.Wrap(c, state.wechat.audioStatus).FontSize(10).Color(pal.muted).MarginSides(0, 14, 6, 14)
+			}
+			if state.wechat.audioVoice == voice.ID {
+				fraction := float32(0)
+				if state.wechat.audioDuration > 0 {
+					fraction = float32(time.Since(state.wechat.audioStarted).Milliseconds()) / float32(state.wechat.audioDuration)
+				}
+				if fraction > 1 {
+					fraction = 1
+				}
+				ui.Row(c).Height(18).Gap(8).MarginSides(0, 14, 6, 14).Items(ui.Center).Children(func() {
+					ui.Row(c).Width(180).Height(4).Shrink(0).Radius(2).Background(pal.line).Children(func() {
+						ui.Slot(c).Width(180 * fraction).Height(4).Shrink(0).Radius(2).Background(pal.accent)
+					})
+					ui.Text(c, wechatDuration(state.wechat.audioDuration)).FontSize(9).Color(pal.faint)
+				})
 			}
 			ui.Slot(c).Height(1).Shrink(0).MarginSides(14, 14, 8, 14).Background(pal.line)
 			ui.Wrap(c, voice.Transcript).FontSize(12).Color(pal.text).MarginSides(0, 14, 10, 14)

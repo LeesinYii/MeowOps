@@ -20,6 +20,7 @@ const D=[{"i":1,"t":1700000001,"k":"text","x":"你好","a":"对方","u":"wxid_ot
 </script></body></html>`)
 	writeFile(t, filepath.Join(dir, "voice", "manifest.json"), `{"count":1,"items":[{"rowid":1,"svr_id":42,"chat":"wxid_other","chat_name":"测试会话","sender":"我","self":true,"ts":1700000004,"time":"","bytes":1,"ms":3000,"silk":"a.silk","wav":"a.wav","data_index":"0"}]}`)
 	writeFile(t, filepath.Join(dir, "voice", "asr.json"), `[{"svr_id":42,"text":"识别文本","lang":"zh","emotion":"NEUTRAL","event":"Speech"}]`)
+	writeFile(t, filepath.Join(dir, "voice", "wav", "a.wav"), "RIFF")
 
 	archive, err := Open(filepath.Join(t.TempDir(), "archive.db"))
 	if err != nil {
@@ -51,7 +52,7 @@ const D=[{"i":1,"t":1700000001,"k":"text","x":"你好","a":"对方","u":"wxid_ot
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(voices) != 1 || voices[0].SvrID != 42 {
+	if len(voices) != 1 || voices[0].SvrID != 42 || voices[0].WAVPath != "a.wav" || !voices[0].MediaLocal {
 		t.Fatalf("unexpected voices: %+v", voices)
 	}
 	results, err := archive.Search(context.Background(), "你好")
@@ -61,6 +62,64 @@ const D=[{"i":1,"t":1700000001,"k":"text","x":"你好","a":"对方","u":"wxid_ot
 	if len(results.Messages) != 1 {
 		t.Fatalf("unexpected search: %+v", results)
 	}
+}
+
+func TestImportIncrementalAndSwitchingExport(t *testing.T) {
+	dir := t.TempDir()
+	articles := filepath.Join(dir, "wechat-articles.json")
+	writeFile(t, articles, `[
+		{"t":"第一篇","u":"https://mp.weixin.qq.com/s/one","a":"测试号","ts":1700000000,"s":"收藏"},
+		{"t":"第二篇","u":"https://mp.weixin.qq.com/s/two","a":"测试号","ts":1600000000,"s":"浏览"}
+	]`)
+	archive, err := Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	ctx := context.Background()
+	if _, err := archive.ImportDir(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	again, err := archive.ImportDir(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Articles != 2 || !hasSkip(again.Skipped, "articles unchanged") {
+		t.Fatalf("second import = %+v", again)
+	}
+	writeFile(t, articles, `[
+		{"t":"第一篇","u":"https://mp.weixin.qq.com/s/one","a":"测试号","ts":1700000000,"s":"收藏"},
+		{"t":"第二篇","u":"https://mp.weixin.qq.com/s/two","a":"测试号","ts":1600000000,"s":"浏览"},
+		{"t":"第三篇","u":"https://mp.weixin.qq.com/s/three","a":"测试号","ts":1500000000,"s":"推送"}
+	]`)
+	changed, err := archive.ImportDir(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Articles != 3 {
+		t.Fatalf("changed import = %+v", changed)
+	}
+
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "wechat-articles.json"), `[
+		{"t":"另一个账号","u":"https://mp.weixin.qq.com/s/other","a":"另一个号","ts":1400000000,"s":"推送"}
+	]`)
+	switched, err := archive.ImportDir(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if switched.Articles != 1 {
+		t.Fatalf("switching export should clear old rows: %+v", switched)
+	}
+}
+
+func hasSkip(skipped []string, want string) bool {
+	for _, value := range skipped {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestImportActualExport(t *testing.T) {

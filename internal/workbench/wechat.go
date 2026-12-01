@@ -65,6 +65,24 @@ type wechatImportResult struct {
 	err   error
 }
 
+type weChatThumb struct {
+	bitmap  gfx.Bitmap
+	err     string
+	loading bool
+	lastUse uint64
+}
+
+type weChatThumbResult struct {
+	key    string
+	bitmap gfx.Bitmap
+	err    error
+}
+
+type weChatAudioDone struct {
+	token   uint64
+	message string
+}
+
 type wechatState struct {
 	archive   *wechat.Archive
 	loaded    bool
@@ -75,13 +93,17 @@ type wechatState struct {
 	importing     bool
 	importStarted time.Time
 	imports       chan wechatImportResult
+	progressCh    chan wechat.ImportProgress
+	progress      wechat.ImportProgress
 	status        string
 
-	overview wechat.Overview
-	sessions []wechat.Session
-	messages map[string][]wechat.Message
-	articles []wechat.Article
-	voices   []wechat.Voice
+	overview        wechat.Overview
+	sessions        []wechat.Session
+	messages        map[string][]wechat.Message
+	articles        []wechat.Article
+	voices          []wechat.Voice
+	voiceByKey      map[string]wechat.Voice
+	voicesBySession map[string][]wechat.Voice
 
 	sessionQuery      ui.Field
 	sessionQueryShown string
@@ -110,11 +132,21 @@ type wechatState struct {
 	articleList ui.ListState
 	voiceList   ui.ListState
 
-	audioOutput *audio.Output
-	audioVoice  int64
-	audioStatus string
-	audioDone   chan string
-	audioMu     sync.Mutex
+	audioOutput   *audio.Output
+	audioVoice    int64
+	audioStarted  time.Time
+	audioDuration int
+	audioStatus   string
+	audioDone     chan weChatAudioDone
+	audioToken    uint64
+	audioTick     chan struct{}
+	audioTicking  bool
+	audioMu       sync.Mutex
+
+	thumbs       map[string]*weChatThumb
+	thumbSlots   chan struct{}
+	thumbResults chan weChatThumbResult
+	thumbUse     uint64
 }
 
 func (state *State) ensureWeChatArchiveLoaded() {
@@ -192,6 +224,8 @@ func (state *State) reloadWeChatData() {
 	wechatState.messages = messages
 	wechatState.articles = articles
 	wechatState.voices = voices
+	wechatState.voiceByKey = indexWeChatVoices(voices)
+	wechatState.voicesBySession = indexWeChatVoiceSessions(voices)
 	wechatState.selectedSession = ""
 	if len(sessions) > 0 {
 		wechatState.selectedSession = sessions[0].ID
@@ -370,11 +404,32 @@ func (state *State) isWeChatHit(id gfx.ID) bool {
 		id == hitWeChatRefresh || id == hitWeChatOpenArticle || id == hitWeChatPlayVoice ||
 		id == hitWeChatStopVoice || id.Scope() == hitWeChatSearchMessages ||
 		id.Scope() == hitWeChatSearchArticles || id.Scope() == hitWeChatSearchVoices ||
-		id.Scope() == hitWeChatArticleSource
+		id.Scope() == hitWeChatArticleSource || id.Scope() == hitWeChatMessageVoice
 }
 
 func (state *State) handleWeChatClick(id gfx.ID) {
 	switch {
+	case id.Scope() == hitWeChatMessageVoice:
+		index := item(id)
+		if index < 0 || index >= len(state.wechat.messageRows) {
+			return
+		}
+		rowIndex := state.wechat.messageRows[index]
+		rows := state.wechat.messages[state.wechat.selectedSession]
+		if rowIndex < 0 || rowIndex >= len(rows) {
+			return
+		}
+		voice, ok := state.wechatVoiceForMessage(rows[rowIndex])
+		if !ok {
+			return
+		}
+		if state.wechat.audioVoice == voice.ID {
+			state.stopWeChatVoice()
+			state.wechat.audioStatus = ""
+		} else {
+			state.playWeChatVoiceClip(voice.ID, state.wechatVoicePath(voice.WAVPath), voice.DurationMS)
+		}
+		return
 	case id.Scope() == hitWeChatSearchMessages:
 		if index := item(id); index >= 0 && index < len(state.wechat.search.Messages) {
 			state.focusWeChatMessage(state.wechat.search.Messages[index])
@@ -479,8 +534,11 @@ func (state *State) startWeChatImport(dir string) {
 	wechatState.importing = true
 	wechatState.importDir = dir
 	wechatState.importStarted = time.Now()
-	wechatState.status = state.wechatText2("Importing the export; the first run can take a minute or two.", "正在导入导出数据，首次可能需要一两分钟。")
+	wechatState.status = state.wechatText2("Importing the export; unchanged sources are skipped.", "正在增量导入导出数据，未变化的来源会跳过。")
 	wechatState.imports = make(chan wechatImportResult, 1)
+	wechatState.progressCh = make(chan wechat.ImportProgress, 8)
+	wechatState.progress = wechat.ImportProgress{}
+	progressCh := wechatState.progressCh
 	path := state.wechatArchivePath()
 	state.wakeWeChat()
 	go func() {
@@ -490,7 +548,12 @@ func (state *State) startWeChatImport(dir string) {
 			return
 		}
 		defer archive.Close()
-		stats, err := archive.ImportDir(context.Background(), dir)
+		stats, err := archive.ImportDirWithProgress(context.Background(), dir, func(value wechat.ImportProgress) {
+			select {
+			case progressCh <- value:
+			default:
+			}
+		})
 		wechatState.imports <- wechatImportResult{stats: stats, err: err}
 	}()
 }
@@ -504,17 +567,89 @@ func (state *State) wakeWeChat() {
 func (state *State) pumpWeChat() {
 	wechatState := &state.wechat
 	if wechatState.audioDone == nil {
-		wechatState.audioDone = make(chan string, 1)
+		wechatState.audioDone = make(chan weChatAudioDone, 1)
 	}
+	if wechatState.audioTick == nil {
+		wechatState.audioTick = make(chan struct{}, 1)
+	}
+	if wechatState.thumbResults != nil {
+		changed := false
+		for {
+			select {
+			case result := <-wechatState.thumbResults:
+				if item := wechatState.thumbs[result.key]; item != nil {
+					item.loading = false
+					item.bitmap = result.bitmap
+					item.err = ""
+					if result.err != nil {
+						item.err = result.err.Error()
+					}
+				}
+				changed = true
+			default:
+				goto thumbsDrained
+			}
+		}
+	thumbsDrained:
+		if changed {
+			state.trimWeChatThumbs()
+			state.wakeWeChat()
+		}
+	}
+
 	select {
 	case result := <-wechatState.audioDone:
-		if result == "" {
+		// A clip that was stopped or superseded must not clear the clip the
+		// user is listening to now.
+		if result.token != wechatState.audioToken {
+			break
+		}
+		wechatState.audioMu.Lock()
+		wechatState.audioOutput = nil
+		wechatState.audioVoice = 0
+		wechatState.audioStarted = time.Time{}
+		wechatState.audioDuration = 0
+		wechatState.audioMu.Unlock()
+		if result.message == "" {
 			wechatState.audioStatus = state.wechatText2("Playback finished.", "播放完成。")
 		} else {
-			wechatState.audioStatus = result
+			wechatState.audioStatus = result.message
 		}
 	default:
 	}
+
+	if wechatState.audioOutput != nil && !wechatState.audioTicking {
+		wechatState.audioTicking = true
+		tick := wechatState.audioTick
+		go func() {
+			time.Sleep(180 * time.Millisecond)
+			select {
+			case tick <- struct{}{}:
+			default:
+			}
+		}()
+	}
+	select {
+	case <-wechatState.audioTick:
+		wechatState.audioTicking = false
+		if wechatState.audioOutput != nil {
+			state.wakeWeChat()
+		}
+	default:
+	}
+
+	if wechatState.progressCh == nil {
+		return
+	}
+	for {
+		select {
+		case value := <-wechatState.progressCh:
+			wechatState.progress = value
+		default:
+			goto progressDrained
+		}
+	}
+progressDrained:
 	if wechatState.imports == nil {
 		return
 	}
@@ -522,6 +657,8 @@ func (state *State) pumpWeChat() {
 	case result := <-wechatState.imports:
 		wechatState.importing = false
 		wechatState.imports = nil
+		wechatState.progressCh = nil
+		wechatState.progress = wechat.ImportProgress{}
 		if result.err != nil {
 			wechatState.status = result.err.Error()
 			state.wakeWeChat()
@@ -531,6 +668,9 @@ func (state *State) pumpWeChat() {
 		wechatState.status = fmt.Sprintf(state.wechatText2("Imported %d articles, %d chats, %d messages and %d voice clips.",
 			"已导入 %d 篇文章、%d 个会话、%d 条消息、%d 条语音。"),
 			result.stats.Articles, result.stats.Sessions, result.stats.Messages, result.stats.Voices)
+		if len(result.stats.Skipped) > 0 {
+			wechatState.status += state.wechatText2(" Unchanged sources were skipped.", " 未变化的来源已跳过。")
+		}
 		state.wakeWeChat()
 	default:
 	}
@@ -563,14 +703,98 @@ func (state *State) wechatSessionKind(session wechat.Session) string {
 	return state.wechatText2("Direct chat", "私聊")
 }
 
+func (state *State) wechatVoicePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if filepath.IsAbs(path) {
+		return path
+	}
+	export := strings.TrimSpace(state.wechat.overview.ExportDir)
+	if export == "" {
+		return path
+	}
+	relative := filepath.FromSlash(path)
+	if strings.HasPrefix(filepath.ToSlash(relative), "wav/") {
+		return filepath.Join(export, "voice", relative)
+	}
+	return filepath.Join(export, "voice", "wav", relative)
+}
+
+func indexWeChatVoices(voices []wechat.Voice) map[string]wechat.Voice {
+	out := make(map[string]wechat.Voice)
+	for _, voice := range voices {
+		if voice.WAVPath == "" {
+			continue
+		}
+		key := fmt.Sprintf("%s|%d", voice.SessionID, voice.TS)
+		if current, ok := out[key]; ok && current.SvrID != 0 && voice.SvrID == 0 {
+			continue
+		}
+		out[key] = voice
+	}
+	return out
+}
+
+func indexWeChatVoiceSessions(voices []wechat.Voice) map[string][]wechat.Voice {
+	out := make(map[string][]wechat.Voice)
+	for _, voice := range voices {
+		if voice.WAVPath == "" {
+			continue
+		}
+		out[voice.SessionID] = append(out[voice.SessionID], voice)
+	}
+	return out
+}
+
+func (state *State) wechatVoiceForMessage(message wechat.Message) (wechat.Voice, bool) {
+	if message.Kind != "voice" {
+		return wechat.Voice{}, false
+	}
+	if voice, ok := state.wechat.voiceByKey[fmt.Sprintf("%s|%d", message.SessionID, message.TS)]; ok && voice.WAVPath != "" {
+		return voice, true
+	}
+	// The exporter records voice times a few seconds apart from the chat row
+	// in some builds, so fall back to the nearest clip in the same chat.
+	var best wechat.Voice
+	bestDelta := int64(5)
+	for _, voice := range state.wechat.voicesBySession[message.SessionID] {
+		delta := voice.TS - message.TS
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta > bestDelta {
+			continue
+		}
+		if message.DurationMS > 0 && voice.DurationMS > 0 {
+			durationDelta := voice.DurationMS - int(message.DurationMS)
+			if durationDelta < 0 {
+				durationDelta = -durationDelta
+			}
+			if durationDelta > 600 {
+				continue
+			}
+		}
+		if best.WAVPath == "" || delta < bestDelta {
+			best, bestDelta = voice, delta
+		}
+	}
+	return best, best.WAVPath != ""
+}
+
 func (state *State) playWeChatVoice() {
 	voice, ok := state.selectedWeChatVoice()
 	if !ok || voice.WAVPath == "" {
 		state.wechat.audioStatus = state.wechatText2("This voice clip has no local WAV file.", "这条语音没有本地 WAV 文件。")
 		return
 	}
+	state.playWeChatVoiceClip(voice.ID, state.wechatVoicePath(voice.WAVPath), voice.DurationMS)
+}
+
+func (state *State) playWeChatVoiceClip(id int64, path string, duration int) {
 	state.stopWeChatVoice()
-	format, pcm, err := readWAV(voice.WAVPath)
+	format, pcm, err := readWAV(path)
 	if err != nil {
 		state.wechat.audioStatus = err.Error()
 		return
@@ -581,7 +805,17 @@ func (state *State) playWeChatVoice() {
 		return
 	}
 	state.wechat.audioOutput = output
-	state.wechat.audioVoice = voice.ID
+	state.wechat.audioVoice = id
+	if duration <= 0 && format.SampleRate > 0 && format.Channels > 0 {
+		duration = len(pcm) / (2 * format.Channels) * 1000 / format.SampleRate
+	}
+	if state.wechat.audioDone == nil {
+		state.wechat.audioDone = make(chan weChatAudioDone, 1)
+	}
+	state.wechat.audioToken++
+	token := state.wechat.audioToken
+	state.wechat.audioStarted = time.Now()
+	state.wechat.audioDuration = duration
 	state.wechat.audioStatus = state.wechatText2("Playing…", "正在播放…")
 	done := state.wechat.audioDone
 	go func() {
@@ -595,7 +829,7 @@ func (state *State) playWeChatVoice() {
 			message = closeErr.Error()
 		}
 		select {
-		case done <- message:
+		case done <- weChatAudioDone{token: token, message: message}:
 		default:
 		}
 	}()
@@ -606,6 +840,9 @@ func (state *State) stopWeChatVoice() {
 	output := state.wechat.audioOutput
 	state.wechat.audioOutput = nil
 	state.wechat.audioVoice = 0
+	state.wechat.audioStarted = time.Time{}
+	state.wechat.audioDuration = 0
+	state.wechat.audioToken++
 	state.wechat.audioMu.Unlock()
 	if output != nil {
 		_ = output.Close()
