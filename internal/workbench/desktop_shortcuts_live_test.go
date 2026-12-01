@@ -76,14 +76,14 @@ func liveSendKeys(t *testing.T, keys ...struct {
 	}
 }
 
-// liveRecordingDesktop is a followingDesktop that keeps the keys it is sent.
-type liveRecordingDesktop struct {
+// keyRecordingDesktop is a followingDesktop that keeps the keys it is sent.
+type keyRecordingDesktop struct {
 	*followingDesktop
 	mu   sync.Mutex
 	keys []desktop.KeyEvent
 }
 
-func (s *liveRecordingDesktop) SendKey(event desktop.KeyEvent) error {
+func (s *keyRecordingDesktop) SendKey(event desktop.KeyEvent) error {
 	s.mu.Lock()
 	already := len(s.keys)
 	s.keys = append(s.keys, event)
@@ -96,7 +96,7 @@ func (s *liveRecordingDesktop) SendKey(event desktop.KeyEvent) error {
 	return nil
 }
 
-func (s *liveRecordingDesktop) sent() []desktop.KeyEvent {
+func (s *keyRecordingDesktop) sent() []desktop.KeyEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]desktop.KeyEvent(nil), s.keys...)
@@ -113,7 +113,7 @@ func TestLiveSystemShortcutsReachARemoteDesktop(t *testing.T) {
 	state := newTestState(t, options)
 	state.options.Invalidate = invalidator.Invalidate
 	state.connectionReconnect = reconnectOff
-	desk := &liveRecordingDesktop{followingDesktop: newFollowingDesktop(1600, 900, false)}
+	desk := &keyRecordingDesktop{followingDesktop: newFollowingDesktop(1600, 900, false)}
 	state.dialDesktop = func(context.Context, desktopRequest) (desktop.Session, error) {
 		return desk, nil
 	}
