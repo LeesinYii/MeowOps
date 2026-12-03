@@ -117,7 +117,6 @@ func TestShellPageKeepsBarAndNavigationHits(t *testing.T) {
 	}{
 		{hitHosts, state.messages.NavHosts, true},
 		{hitSettings, state.messages.NavSettings, false},
-		{hitLocalTerminal, state.messages.LocalTerminal, false},
 	}
 	for _, row := range rows {
 		hit := panelHit(t, canvas, row.id)
@@ -165,8 +164,8 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	wanted := map[gfx.ID]bool{
 		hitHosts: true, hitWorkspaces: true, hitKeychain: true, hitProxies: true, hitPortForwarding: true,
 		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitTerminalOnlyToggle: true, hitSearch: true, hitConnect: true,
-		hitServerManagement: true, hitNewFeatures: true, hitSystemTools: true, hitSidebarLayout: true,
-		hitAddHost: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true,
+		hitNewFeatures: true, hitSystemTools: true, hitSidebarLayout: true,
+		hitAddHost: true, hitHostsLocalTerminal: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true,
 		hitGitHub: true,
 	}
 	// A development build also declares the component gallery.

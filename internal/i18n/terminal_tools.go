@@ -17,11 +17,14 @@ type ToolsMessages struct {
 	SchemeQuickPicks        string
 	SchemeMoreFmt           string
 	SchemeAll               string
-	SchemeCountFmt          string
-	SchemeBuiltin           string
-	SchemeCommunity         string
-	SchemeMine              string
-	SchemeResultsFmt        string
+	// SchemeSearchInFmt is the drawer's search placeholder: the search and how
+	// many schemes it searches, so the count needs no line of its own. The
+	// field's accessible name stays SchemeSearchPlaceholder.
+	SchemeSearchInFmt string
+	SchemeBuiltin     string
+	SchemeCommunity   string
+	SchemeMine        string
+	SchemeResultsFmt  string
 
 	// Keyword highlighting.
 	HighlightGroup               string
@@ -163,10 +166,14 @@ type ToolsMessages struct {
 	SnippetShortcutRecording  string
 	SnippetShortcutClear      string
 	SnippetShortcutInvalid    string
+	SnippetShortcutWarn       string // the terminal reads the bound key too
 	SnippetErrorName          string
 	SnippetErrorCommand       string
 	SnippetErrorTooLong       string
 	SnippetErrorTooMany       string
+	// SnippetDroppedFmt says how many snippets a restore could not keep
+	// because the list was already at its cap, and how many a workspace keeps.
+	SnippetDroppedFmt         string
 	SnippetSave               string
 	SnippetPaletteFmt         string
 	StatusSnippetSentFmt      string
@@ -258,9 +265,6 @@ type ToolsMessages struct {
 	PaddingNormal              string
 	PaddingRoomy               string
 	LineHeightRow              string
-	LineHeightCompact          string
-	LineHeightNormal           string
-	LineHeightRoomy            string
 	GutterRow                  string
 	GutterOff                  string
 	GutterNumbers              string
@@ -385,6 +389,7 @@ type ToolsMessages struct {
 	// The host form's jump route row: whether the host is reached through
 	// another, and the way to add or edit that route.
 	HostJumpRow                           string
+	HostJumpClear                         string
 	HostJumpDescriptionDirect             string
 	HostJumpDescriptionFmt                string // the jump host's label
 	HostJumpDescriptionUnsaved            string
@@ -467,8 +472,6 @@ type ToolsMessages struct {
 	BroadcastStop             string
 	BroadcastScopeAll         string
 	BroadcastScopeTab         string
-	BroadcastGo               string
-	BroadcastEnd              string
 	BroadcastTip              string
 	BroadcastAllStart         string
 	StatusBroadcastAllOnFmt   string
@@ -492,6 +495,17 @@ type ToolsMessages struct {
 	MoshUDPUnreachable     string
 	MoshWaiting            string
 	MoshBootstrapFailedFmt string
+	// Eternal Terminal hosts: an SSH host whose terminal runs over etserver.
+	ProtocolET             string
+	ETHint                 string
+	FieldETPort            string
+	ErrETPort              string
+	ErrETForwarding        string
+	ErrETInteractive       string
+	ETServerMissing        string
+	ETBootstrapFailedFmt   string
+	ETUnreachableFmt       string
+	ETJumpUnsupported      string
 	FieldDevice            string
 	FieldDevicePlaceholder string
 	FieldLine              string
@@ -647,6 +661,9 @@ type ToolsMessages struct {
 	Extract                         string
 	ExtractTitle                    string
 	ExtractDescriptionFmt           string
+	ExtractCurrentDescriptionFmt    string
+	ExtractCurrentZipDescriptionFmt string
+	ExtractDirect                   string
 	ExtractFolder                   string
 	ExtractConfirm                  string
 	ExtractErrorFolder              string
@@ -701,6 +718,9 @@ type ToolsMessages struct {
 	DesktopFilesNotReady            string
 	DesktopFilesNothing             string
 	DesktopFilesTooManyFmt          string // limit
+	DesktopFilesPendingFmt          string // count, size
+	DesktopFilesPendingUnknownFmt   string // count
+	DesktopFilesReceive             string
 	DesktopFilesPathTooLongFmt      string // path
 	DesktopFilesFailedFmt           string // error
 	DesktopFilesReceivedFmt         string // count, size
@@ -712,6 +732,7 @@ type ToolsMessages struct {
 	LaunchFilesDescriptionFmt       string // user@host:port
 	LaunchPasswordWarning           string
 	LaunchFTPUnsupported            string
+	LaunchJMSUnsupportedFmt         string // protocol name
 	LaunchConnect                   string
 	LaunchXshellFailedFmt           string // base name, error
 	LaunchXshellEmptyFmt            string // base name
@@ -954,6 +975,8 @@ type ToolsMessages struct {
 	OutputEmpty                     string
 	CloseAppTitle                   string
 	CloseAppDescriptionFmt          string
+	CloseWindowTitle                string
+	CloseWindowDescriptionFmt       string
 	CloseAppConfirm                 string
 	RemoteMenu                      string
 	RemoteTitle                     string
@@ -980,6 +1003,7 @@ type ToolsMessages struct {
 	RemoteReniceDoneFmt             string
 	RemoteColSize                   string
 	RemoteColCreated                string
+	RemoteColSubnet                 string
 	RemoteColDriver                 string
 	RemoteColScope                  string
 	RemoteEmptyImages               string

@@ -104,7 +104,7 @@ func (state *State) declareNavigationBar(c ui.C) {
 		if state.appLockEnabled() {
 			state.declareNavigationBarItem(c, hitAppLock, iconLock, m.AppLock.Lock, false)
 		}
-		state.declareNavigationBarItem(c, hitLocalTerminal, iconTerminal, m.LocalTerminal, false)
+		state.declareNavigationBarItem(c, hitHostsLocalTerminal, iconTerminal, m.LocalTerminal, false)
 		state.declareNavigationBarItem(c, hitSettings, iconSettings, m.NavSettings, state.activeSection == sectionSettings)
 	})
 }

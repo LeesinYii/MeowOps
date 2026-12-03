@@ -33,11 +33,11 @@ type sftpRow struct {
 	entry                sftpclient.Entry
 	sortName             string
 	selected             bool
-	cells                [5]string
-	icon                 *gfx.Icon     // the file-type glyph, chosen when the listing arrives
-	mono                 bool          // the glyph has no colors of its own and is tinted
-	appIcon              *fileIconSlot // the system's icon for a local application bundle, once it has answered
-	typeIcon             *fileIconSlot // the system's icon for this file type, shared by every row with the extension
+	cells                [1 + sftpColumnCount]string // selection mark followed by display columns
+	icon                 *gfx.Icon                   // the file-type glyph, chosen when the listing arrives
+	mono                 bool                        // the glyph has no colors of its own and is tinted
+	appIcon              *fileIconSlot               // the system's icon for a local application bundle, once it has answered
+	typeIcon             *fileIconSlot               // the system's icon for this file type, shared by every row with the extension
 	hidden               bool
 	matchStart, matchEnd int // byte range highlighted by the current folder filter
 	// where is the folder a search result is in, relative to where the search
@@ -259,6 +259,7 @@ type sftpView struct {
 	dialogEntry           sftpclient.Entry
 	dialogEntries         []sftpclient.Entry
 	chmodRecursive        bool
+	extractIntoCurrent    bool
 	deleteMethod          sftpDeleteMethod
 	deleteRemaining       []sftpclient.Entry
 	deleteCompleted       int
@@ -581,6 +582,12 @@ func (state *State) clickSFTP(id gfx.ID) {
 		sftpPlaceBrowser{owner: state, session: session, view: view}.clickDirectoryPlace(id)
 		return
 	}
+	if id == hitSFTPCopyName {
+		if err := state.copySFTPNames(view.active()); err != nil {
+			state.showActionError(state.messages.SFTPWindow.Title, err.Error())
+		}
+		return
+	}
 	if id == hitSFTPCopyPath {
 		if err := state.copySFTPPaths(view.active(), view.local); err != nil {
 			state.showActionError(state.messages.SFTPWindow.Title, err.Error())
@@ -602,8 +609,8 @@ func (state *State) clickSFTP(id gfx.ID) {
 		return
 	}
 	if id == hitSFTPProperties {
-		if state.openSFTPProperties(view.active(), view.local) && canCalculateSFTPFolderSize(view) {
-			state.calculateSFTPFolderSize(view, &state.fileProperties)
+		if folder := view.active(); state.openSFTPProperties(folder, view.local) {
+			state.calculateSFTPPropertiesSize(view, folder, &state.fileProperties)
 		}
 		return
 	}
@@ -676,7 +683,7 @@ func (state *State) clickSFTP(id gfx.ID) {
 			state.navigateSFTPDirectory(view, view.crumbs[index].path)
 		}
 	case id.Scope() == hitSFTPEntryList && view.searching():
-		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), 1)
+		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), false)
 	case id.Scope() == hitSFTPEntryList && !view.busy:
 		index := view.first + item(id)
 		if index < len(view.rows) {
@@ -728,7 +735,7 @@ func (state *State) sftpEditor(hit gfx.ID) *text.Editor {
 	if hit == hitSFTPDialogField2 && (session.files.dialog == sftpDialogSymlink || session.files.dialog == sftpDialogChown) {
 		return &session.files.dialogEditor2
 	}
-	if hit != hitSFTPDialogField || session.files.dialog == sftpDialogNone || session.files.dialog == sftpDialogDelete || session.files.dialog == sftpDialogDeleteForce || session.files.dialog == sftpDialogDiscardEdit || session.files.dialog == sftpDialogReloadEdit || session.files.dialog == sftpDialogRemoteChanged || session.files.dialog == sftpDialogBrowseCreateDirectory {
+	if hit != hitSFTPDialogField || session.files.dialog == sftpDialogNone || session.files.dialog == sftpDialogDelete || session.files.dialog == sftpDialogDeleteForce || session.files.dialog == sftpDialogDiscardEdit || session.files.dialog == sftpDialogReloadEdit || session.files.dialog == sftpDialogRemoteChanged || session.files.dialog == sftpDialogBrowseCreateDirectory || (session.files.dialog == sftpDialogExtract && session.files.extractIntoCurrent) {
 		return nil
 	}
 	return &session.files.dialogEditor
@@ -1795,6 +1802,15 @@ func numberedDownloadPath(target string, directory bool, taken map[string]bool) 
 
 func (state *State) uploadSFTP(view *sftpView) {
 	localPaths, err := state.options.OpenFiles(app.OpenFileOptions{Title: state.messages.SFTPUploadTitle, AllowMultiple: true})
+	state.queuePickedSFTPUploads(view, localPaths, err, false)
+}
+
+func (state *State) uploadSFTPDirectory(view *sftpView) {
+	localPaths, err := state.options.OpenDirectories(app.OpenDirectoryOptions{Title: state.messages.SFTPUploadDirectoryTitle})
+	state.queuePickedSFTPUploads(view, localPaths, err, true)
+}
+
+func (state *State) queuePickedSFTPUploads(view *sftpView, localPaths []string, err error, recursive bool) {
 	if state.handleSFTPPickerError(view, err, state.messages.SFTPUploadCanceled) {
 		return
 	}
@@ -1802,21 +1818,17 @@ func (state *State) uploadSFTP(view *sftpView) {
 		view.status = state.messages.SFTPUploadCanceled
 		return
 	}
+	var firstError string
 	for _, localPath := range localPaths {
-		state.queueSFTPUpload(view, localPath, false)
+		if id := state.queueSFTPUpload(view, localPath, recursive); id == 0 && firstError == "" {
+			firstError = view.errorText
+		}
 	}
+	view.errorText = firstError
 }
 
-func (state *State) uploadSFTPDirectory(view *sftpView) {
-	localPath, err := state.options.OpenDirectory(app.OpenDirectoryOptions{Title: state.messages.SFTPUploadDirectoryTitle})
-	if state.handleSFTPPickerError(view, err, state.messages.SFTPUploadCanceled) {
-		return
-	}
-	state.queueSFTPUpload(view, localPath, true)
-}
-
-func (state *State) queueSFTPUpload(view *sftpView, localPath string, recursive bool) {
-	state.queueSFTPUploadTo(view, localPath, recursive, view.path)
+func (state *State) queueSFTPUpload(view *sftpView, localPath string, recursive bool) uint64 {
+	return state.queueSFTPUploadTo(view, localPath, recursive, view.path)
 }
 
 // queueSFTPUploadTo uploads localPath into the server's folder remoteDir.
@@ -2057,6 +2069,7 @@ func (state *State) openSFTPDialog(view *sftpView, dialog sftpDialogKind) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogEntries = nil
 	view.chmodRecursive = false
+	view.extractIntoCurrent = false
 	view.dialogError = ""
 	view.deleteMethod = sftpDeleteNormal
 	if dialog != sftpDialogCreateDirectory && dialog != sftpDialogCreateFile {
@@ -2127,6 +2140,7 @@ func (state *State) closeSFTPDialog(view *sftpView) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogEntries = nil
 	view.chmodRecursive = false
+	view.extractIntoCurrent = false
 	view.deleteMethod = sftpDeleteNormal
 	view.downloadPending = nil
 	view.downloadConflictName = ""
@@ -2402,6 +2416,11 @@ func (state *State) dropSFTPDeletedRows(view *sftpView, folder *sftpFolder, name
 }
 
 func (state *State) clickSFTPDialog(view *sftpView, id gfx.ID) {
+	if view.dialog == sftpDialogExtract && id == hitSFTPExtractDirect {
+		view.extractIntoCurrent = !view.extractIntoCurrent
+		view.dialogError = ""
+		return
+	}
 	if view.dialog == sftpDialogChown {
 		if state.clickSFTPOwnership(view, id) {
 			return
@@ -3326,7 +3345,6 @@ func prepareSFTPRows(rows []sftpRow, entries []sftpclient.Entry) []sftpRow {
 		rows = rows[:len(entries)]
 	}
 	for index, entry := range entries {
-		kind := entry.Mode.String()
 		size := formatBytes(entry.Size)
 		if entry.IsDir() {
 			size = "—"
@@ -3334,10 +3352,33 @@ func prepareSFTPRows(rows []sftpRow, entries []sftpclient.Entry) []sftpRow {
 		icon, mono := sftpFileIcon(entry)
 		rows[index] = sftpRow{
 			entry: entry, icon: icon, mono: mono, hidden: strings.HasPrefix(entry.Name, "."),
-			cells: [5]string{"", entry.Name, size, entry.ModTime.Local().Format(sftpModifiedLayout), kind},
+			cells: [1 + sftpColumnCount]string{
+				"", entry.Name, size, entry.ModTime.Local().Format(sftpModifiedLayout),
+				sftpOwnershipValue(entry.Owner, entry.UID, entry.HasOwner),
+				sftpOwnershipValue(entry.Group, entry.GID, entry.HasOwner), sftpPermissionText(entry.Mode),
+			},
 		}
 	}
 	return rows
+}
+
+// sftpPermissionText includes the special POSIX bits above the nine rwx bits.
+func sftpPermissionText(mode os.FileMode) string {
+	bits := uint32(mode.Perm())
+	if mode&os.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if mode&os.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if mode&os.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return fmt.Sprintf("%04o", bits)
+}
+
+func (row *sftpRow) columnText(key sftpColumnKey) string {
+	return row.cells[1+key]
 }
 
 func prepareSFTPCrumbs(crumbs []sftpCrumb, remotePath string) []sftpCrumb {
@@ -3442,7 +3483,7 @@ func (state *State) sftpListActivateKey(event gfx.KeyEvent) (gfx.EventResult, bo
 		return gfx.EventResult{}, false
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, 2)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if index >= len(folder.rows) {
@@ -3534,7 +3575,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			state.closeSFTPDialog(view)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		case gfx.KeyEnter:
-			if event.Target == hitSFTPDialogField || event.Target == hitSFTPDialogField2 || event.Target == hitSFTPDialogSubmit {
+			if event.Target == hitSFTPDialogField || event.Target == hitSFTPDialogField2 || event.Target == hitSFTPDialogSubmit || (view.dialog == sftpDialogExtract && event.Target == hitSFTPExtractDirect && event.Modifiers == 0) {
 				if view.dialog == sftpDialogCompress || view.dialog == sftpDialogExtract {
 					if editor := state.sftpEditor(event.Target); editor != nil {
 						if _, composing := editor.Composition(); composing {
@@ -3590,7 +3631,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			index := folder.first + item(event.Target)
 			if folder.searching() {
 				// Enter on a result is a double click on it.
-				state.pressSFTPSearchResult(view, folder, index, 2)
+				state.pressSFTPSearchResult(view, folder, index, true)
 				return gfx.EventResult{Handled: true, Repaint: true}, true
 			}
 			if index < len(folder.rows) {
@@ -3624,7 +3665,9 @@ func (state *State) sftpPathPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 
 // sftpRowPointer opens the row that was double-clicked: a folder is entered, a
 // file is opened for editing. The first click of the pair has already selected
-// the row, so what opens is what was pointed at.
+// the row, so what opens is what was pointed at. The press after a double click
+// is a new single click, so a triple click enters the folder and then selects the
+// row that is now under the pointer.
 func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, bool) {
 	if event.Kind != gfx.PointerDown || event.Button == gfx.PointerButtonSecondary || event.ClickCount < 1 {
 		return gfx.EventResult{}, false
@@ -3646,7 +3689,7 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true}, true
 	}
 	var preSelect []int
-	if event.Button == gfx.PointerButtonPrimary && event.ClickCount == 1 && !folder.searching() &&
+	if event.Button == gfx.PointerButtonPrimary && !event.DoubleClick() && !folder.searching() &&
 		folder.rows[index].selected && event.Modifiers == 0 && selectedSFTPCount(view) > 1 {
 		for i := range folder.rows {
 			if folder.rows[i].selected {
@@ -3654,11 +3697,11 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 			}
 		}
 	}
-	if listRow && event.ClickCount == 1 {
+	if listRow && !event.DoubleClick() {
 		// The List's embedded canvas does not receive ClickInfo, so the panel
 		// keeps applying the click modifiers itself, as before the List.
 		if folder.searching() {
-			state.pressSFTPSearchResult(view, folder, index, 1)
+			state.pressSFTPSearchResult(view, folder, index, false)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 		folder.selectRow(index, event.Modifiers)
@@ -3675,10 +3718,10 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, event.ClickCount)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
-	if event.ClickCount == 1 {
+	if !event.DoubleClick() {
 		// A press, not yet half of a double click. Handling it here keeps the
 		// runtime from also sending a click that would toggle the row again.
 		folder.selectRow(index, event.Modifiers)

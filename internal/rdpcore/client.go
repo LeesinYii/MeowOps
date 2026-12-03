@@ -358,6 +358,7 @@ func NewClient(opts *Options) (*Client, error) {
 		logPtr:    opts.Logger.With("component", "POINTER"),
 		done:      make(chan struct{}),
 		serverBpp: int(opts.Depth), // default to requested depth, updated by server bitmap cap
+		rawNTLM:   opts.RawNTLM,
 	}, nil
 }
 
@@ -648,7 +649,7 @@ func (c *Client) connect() error {
 						break // this TLS leg not supported, try next
 					}
 					c.credsspVersion = csvVer
-					c.rawNTLM = false
+					c.rawNTLM = c.opts.RawNTLM
 					credsspErr = c.tryCredSSP()
 					if credsspErr == nil {
 						break probeLoop
@@ -659,7 +660,7 @@ func (c *Client) connect() error {
 				}
 			}
 			c.credsspVersion = 0 // reset
-			c.rawNTLM = false
+			c.rawNTLM = c.opts.RawNTLM
 		}
 		if credsspErr != nil && !canRetryCredSSP(credsspErr) {
 			// Do not repeat a logon attempt, bypass NLA after submitting
@@ -805,9 +806,12 @@ func (c *Client) negotiateX224WithFallback() error {
 	}
 	// Protocol sets to try, in order of preference.
 	var attempts []attempt
-	if c.opts.Security == SecurityStandard {
+	switch c.opts.Security {
+	case SecurityStandard:
 		attempts = []attempt{{x224.ProtocolRDP, "RDP Security", 0}}
-	} else {
+	case SecurityTLSOnly:
+		attempts = []attempt{{x224.ProtocolSSL, "TLS", 0}}
+	default:
 		if c.redirectionHoldsCookie() {
 			// The reference clients answer such a redirection with RDSTLS, and
 			// a server that sets the password aside for it (GNOME Remote
@@ -900,6 +904,9 @@ func (c *Client) negotiateX224(requestedProtos uint32) error {
 
 	if cc.Type == x224.TypeRDPNegFail {
 		return fmt.Errorf("%w: %s", ErrNegotiationFailed, x224.FailureReason(cc.FailureCode))
+	}
+	if c.opts.Security == SecurityTLSOnly && cc.SelectedProto != x224.ProtocolSSL {
+		return fmt.Errorf("%w: TLS without NLA was requested, but the server selected %s", ErrNegotiationFailed, x224.ProtocolName(cc.SelectedProto))
 	}
 
 	c.selectedProtocol = cc.SelectedProto
@@ -1458,7 +1465,10 @@ func (c *Client) mcsConnect() error {
 				return c.dvc.SendData(ch.ID, data)
 			}, c.opts.Logger.With("component", "EGFX"))
 			c.egfxHandler.SetClearCodecDecoder(clearcodec.New(c.opts.Logger.With("component", "CLEARCODEC")))
-			if c.loadOnH264Frame() != nil && !c.opts.NoAVC {
+			if !c.opts.NoAVC && c.opts.H264DecoderFactory != nil {
+				c.egfxHandler.SetH264DecoderFactory(c.opts.H264DecoderFactory)
+				c.egfxHandler.SetAVCEnabled(true)
+			} else if c.loadOnH264Frame() != nil && !c.opts.NoAVC {
 				c.egfxHandler.SetAVCEnabled(true)
 				c.egfxHandler.OnH264Frame(func(f *egfx.H264Frame) {
 					c.loadOnH264Frame()(f)
@@ -1839,7 +1849,7 @@ func (c *Client) securityExchange() error {
 
 // sendClientInfo sends the Client Info PDU.
 // With Standard RDP Security, the info PDU is encrypted.
-// With TLS, this is a no-op (credentials are sent via CredSSP or not at all).
+// With TLS, the PDU is sent over the encrypted transport.
 func (c *Client) sendClientInfo() error {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "sending Client Info PDU")
 
@@ -2844,7 +2854,7 @@ func (c *Client) resetForReconnect() {
 	c.tlsHello = helloGo
 	c.tlsCert = nil
 	c.credsspVersion = 0
-	c.rawNTLM = false
+	c.rawNTLM = c.opts.RawNTLM
 	c.channelIDs = nil
 	c.channelNames = nil
 	c.channelHandlers = nil
@@ -5477,7 +5487,9 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 			}
 			data = c.decompBuf
 		} else if bpp == 32 {
-			// Uncompressed 32bpp wire data is top-down BGRX — convert to bottom-up RGBA.
+			// Uncompressed rows are bottom-up on the wire, like the framebuffer and
+			// the decompressors' output (MS-RDPBCGR 2.2.9.1.1.3.1.2.2): only the
+			// pixel order changes, BGRX to RGBA.
 			w := int(r.Width)
 			h := int(r.Height)
 			need := w * h * 4
@@ -5486,45 +5498,16 @@ func (c *Client) processBitmapRects(rects []pdu.BitmapData) {
 			} else {
 				c.decompBuf = c.decompBuf[:need]
 			}
-			rowBytes := w * 4
-			for sy := 0; sy < h; sy++ {
-				srcOff := sy * rowBytes
-				dstOff := (h - 1 - sy) * rowBytes
-				for px := 0; px < w; px++ {
-					si := srcOff + px*4
-					di := dstOff + px*4
-					if si+3 < len(data) {
-						c.decompBuf[di] = data[si+2]   // R
-						c.decompBuf[di+1] = data[si+1] // G
-						c.decompBuf[di+2] = data[si]   // B
-						c.decompBuf[di+3] = 0xFF       // A
-					}
-				}
+			for si := 0; si+3 < len(data) && si+3 < need; si += 4 {
+				c.decompBuf[si] = data[si+2]   // R
+				c.decompBuf[si+1] = data[si+1] // G
+				c.decompBuf[si+2] = data[si]   // B
+				c.decompBuf[si+3] = 0xFF       // A
 			}
 			data = c.decompBuf
-		} else {
-			// Uncompressed non-32bpp wire data is top-down — flip to bottom-up.
-			w := int(r.Width)
-			h := int(r.Height)
-			bytesPP := bppToBytes(bpp)
-			if bytesPP > 0 {
-				rowBytes := w * bytesPP
-				need := h * rowBytes
-				if cap(c.decompBuf) < need {
-					c.decompBuf = make([]byte, need)
-				} else {
-					c.decompBuf = c.decompBuf[:need]
-				}
-				for sy := 0; sy < h; sy++ {
-					srcOff := sy * rowBytes
-					dstOff := (h - 1 - sy) * rowBytes
-					if srcOff+rowBytes <= len(data) {
-						copy(c.decompBuf[dstOff:dstOff+rowBytes], data[srcOff:srcOff+rowBytes])
-					}
-				}
-				data = c.decompBuf
-			}
 		}
+		// Other uncompressed depths are bottom-up as well and need no conversion
+		// here: the framebuffer reads them in place.
 
 		// Crop bitmap to destination rect (MS-RDPBCGR 2.2.9.1.1.3.1.2.2):
 		// Width/Height are the bitmap data dimensions (stride), while

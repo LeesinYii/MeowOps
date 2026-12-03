@@ -250,6 +250,7 @@ func proxyRecordKey(fields map[string]json.RawMessage) string {
 var syncedSettings = map[string]bool{
 	"host_order":                   true,
 	"hidden_host_tags":             true,
+	"custom_host_tags":             true,
 	"highlight_builtin":            true,
 	"highlight_off":                true,
 	"terminalOption":               true,
@@ -258,6 +259,7 @@ var syncedSettings = map[string]bool{
 	"connection_keepalive_seconds": true,
 	"connection_keepalive_off":     true,
 	"connection_reconnect":         true,
+	"close_on_end":                 true,
 	"terminal_clipboard":           true,
 	"terminal_cursor_steady":       true,
 	"terminal_cursor_thickness":    true,
@@ -280,6 +282,7 @@ var syncedSettings = map[string]bool{
 	"terminal_gutter":              true,
 	"terminal_intense":             true,
 	"terminal_line_height":         true,
+	"terminal_line_height_percent": true,
 	"terminal_scrollbar_size":      true,
 	"terminal_notifications":       true,
 	"terminal_paste_image":         true,
@@ -1245,7 +1248,12 @@ func openConfig(path string, id int) (store *configstore.Store, saved savedState
 			// windows of this process never share their tabs.
 			base.windowName = windowKey(id, buildinfo.Development)
 			base.window = local[base.windowName]
-			saved = applyWindowState(saved, base.window, id)
+			if placement := local[discardedWindowPlacementKey()]; id == 1 && len(base.window) == 0 && len(placement) > 0 {
+				saved = applyWindowState(saved, placement, id)
+				clearSavedWorkspace(&saved)
+			} else {
+				saved = applyWindowState(saved, base.window, id)
+			}
 			if buildinfo.Development {
 				// A development build used to keep its workspace in a document of
 				// its own; that document is read once for a window that has no
@@ -1255,7 +1263,7 @@ func openConfig(path string, id int) (store *configstore.Store, saved savedState
 				clearSavedWorkspace(&saved)
 				if len(base.window) > 0 {
 					report.workspaceErr = applySavedWorkspace(&saved, base.window)
-				} else if raw, ok := local[developmentWorkspaceKey]; ok {
+				} else if raw, ok := local[developmentWorkspaceKey]; ok && !(id == 1 && len(local[discardedWindowPlacementKey()]) > 0) {
 					report.workspaceErr = applySavedWorkspace(&saved, raw)
 				}
 				base.developmentDamaged = report.workspaceErr != nil
