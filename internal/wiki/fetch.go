@@ -54,9 +54,42 @@ const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 // fetchClient builds the client used for one fetch. The URL we start from came
 // out of a WeChat collection; following wherever it points with the default
 // client would let that URL turn into a request to a service on the reader's
-// own machine. Every hop is checked before it is followed.
+// own machine. Every hop is checked before it is followed, and the dial itself
+// refuses a private address a hostname resolved to — checking only the URL's
+// text would miss a public-looking hostname that resolves to 192.168.0.1.
+//
+// The allow-list is the one exemption: callers that named hosts are asking for
+// exactly those hosts, and tests use it to reach a local server. Proxy settings
+// are not used here because a local proxy would be the very local address this
+// check exists to refuse.
 func fetchClient(allowed []string) *http.Client {
+	dialer := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if len(allowed) == 0 {
+				if host, _, err := net.SplitHostPort(address); err == nil {
+					if ip := net.ParseIP(host); ip != nil && blockedFetchIP(ip) {
+						return nil, fmt.Errorf("wiki: fetch: address %q is not allowed", host)
+					}
+				}
+			}
+			conn, err := dialer.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if len(allowed) == 0 {
+				if remote, ok := conn.RemoteAddr().(*net.TCPAddr); ok && blockedFetchIP(remote.IP) {
+					conn.Close()
+					return nil, fmt.Errorf("wiki: fetch: address %q is not allowed", remote.IP)
+				}
+			}
+			return conn, nil
+		},
+		TLSHandshakeTimeout: 15 * time.Second,
+	}
 	return &http.Client{
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return errors.New("wiki: fetch: too many redirects")
@@ -64,6 +97,15 @@ func fetchClient(allowed []string) *http.Client {
 			return checkFetchTarget(req.URL, allowed)
 		},
 	}
+}
+
+// blockedFetchIP is the one definition of an address a public article fetch
+// must not reach: loopback, private, link-local and unspecified. It is used on
+// the URL's literal host and again on the address the socket actually connected
+// to, so DNS rebinding cannot turn a public hostname into a local service.
+func blockedFetchIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }
 
 // checkFetchTarget refuses a URL that must not be reached: anything but
@@ -96,7 +138,7 @@ func checkFetchTarget(target *url.URL, allowed []string) error {
 		return fmt.Errorf("wiki: fetch: host %q is not allowed", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if blockedFetchIP(ip) {
 			return fmt.Errorf("wiki: fetch: host %q is not allowed", host)
 		}
 	}

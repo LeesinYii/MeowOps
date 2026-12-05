@@ -228,7 +228,8 @@ func (state *State) wikiHomeSubtitle() string {
 		return state.wikiText("Nothing yet", "还没有内容")
 	}
 	stats := view.stats
-	if stats.Sources == 0 && stats.Concepts+stats.Projects == 0 {
+	organized := stats.Concepts + stats.Projects + stats.Claims + stats.People
+	if stats.Sources == 0 && organized == 0 {
 		// "0 pieces of material · 0 pages" is a row of zeroes where a sentence
 		// belongs: an empty library is a state, not a measurement.
 		return state.wikiText("Nothing yet", "还没有内容")
@@ -236,8 +237,8 @@ func (state *State) wikiHomeSubtitle() string {
 	parts := []string{
 		state.wikiText(countWords(stats.Sources, "piece of material", "pieces of material"),
 			strconv.Itoa(stats.Sources)+" 篇素材"),
-		state.wikiText(countWords(stats.Concepts+stats.Projects, "page", "pages")+" of your own",
-			strconv.Itoa(stats.Concepts+stats.Projects)+" 条整理"),
+		state.wikiText(countWords(organized, "organized page", "organized pages"),
+			strconv.Itoa(organized)+" 条整理"),
 	}
 	if stats.Inbox > 0 {
 		parts = append(parts, state.wikiText(
@@ -260,13 +261,18 @@ func (state *State) declareWikiSearchBox(c ui.C) {
 			Icon(lucideIcons[iconSearch]).Height(wikiFieldHeight).Width(wikiSearchWidth).Shrink(1)
 		if view.voice.active {
 			field.Action(lucideIcons[iconPause], state.wikiText("Stop recording", "停止录音"))
+		} else if view.voice.busy {
+			field.Action(lucideIcons[iconPause], state.wikiText("Cancel transcription", "取消识别"))
 		} else {
 			field.Action(wikiVoiceIcon, state.wikiText("Search by voice", "语音搜索"))
 		}
 		if field.ActionClicked() {
-			if view.voice.active {
+			switch {
+			case view.voice.active:
 				state.stopWikiVoice()
-			} else {
+			case view.voice.busy:
+				state.cancelWikiVoice()
+			default:
 				state.startWikiVoice()
 			}
 		}
@@ -466,14 +472,21 @@ func (state *State) declareWikiNoMatches(c ui.C) {
 // wikiResultLine is what the toolbar says after a search.
 func (state *State) wikiResultLine() string {
 	view := &state.wiki
-	if view.status != "" {
-		return view.status
-	}
 	if view.searched {
-		return state.wikiText(
+		result := state.wikiText(
 			countWords(len(view.hits), "result", "results")+" for "+
 				"“"+strings.TrimSpace(view.query.String())+"”",
 			"“"+strings.TrimSpace(view.query.String())+"” 共 "+strconv.Itoa(len(view.hits))+" 条")
+		// The count belongs first on a results page: a status left over from an
+		// earlier action used to replace it, so a search of two hits could read
+		// as "Index rebuilt." and never say how many were found.
+		if view.status != "" {
+			return result + " · " + view.status
+		}
+		return result
+	}
+	if view.status != "" {
+		return view.status
 	}
 	return ""
 }

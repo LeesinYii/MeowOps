@@ -265,6 +265,9 @@ func (state *State) startWikiVoice() {
 		return
 	}
 	state.invalidateVoice()
+	// A new recording starts with no answer yet. The previous answer otherwise
+	// stayed under the box and read as the result of this recording.
+	voice.heard = ""
 	voice.err, voice.errTone, voice.needSetup = "", wikiToneQuiet, false
 	// Ask for the recogniser before the microphone opens. A reader who speaks a
 	// sentence and only then learns nothing can hear it has spent the sentence
@@ -292,6 +295,21 @@ func (state *State) startWikiVoice() {
 	voice.recorder = recorder
 	voice.active = true
 	voice.meter = 0
+	state.wakeWiki()
+}
+
+// cancelWikiVoice stops waiting for a transcription. The recogniser may still
+// be running; invalidating its epoch means its answer is ignored when it
+// arrives, which is the only cancellation a network call can honour.
+func (state *State) cancelWikiVoice() {
+	voice := &state.wiki.voice
+	if !voice.busy {
+		return
+	}
+	state.invalidateVoice()
+	voice.heard = ""
+	voice.err = state.wikiText("Transcription cancelled.", "已取消识别。")
+	voice.errTone = wikiToneInfo
 	state.wakeWiki()
 }
 

@@ -144,6 +144,168 @@ func TestSearchWithoutMatchesKeepsTheQuery(t *testing.T) {
 
 // The landing page's short list opens a page, which is the only way to read
 // something without asking a question first.
+func TestHomeCountsClaimsAndPeopleAsOrganisedPages(t *testing.T) {
+	state := newWikiState(t)
+	if _, err := state.wiki.bundle.Write(wiki.Page{
+		Kind: wiki.KindClaim, Title: "一条断言", Confidence: wiki.ConfidenceLikely,
+		Body: "这条断言可以被外部核验。\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state.reloadWiki()
+	if subtitle := state.wikiHomeSubtitle(); !strings.Contains(subtitle, "3 条整理") {
+		t.Fatalf("subtitle = %q, want the claim counted", subtitle)
+	}
+}
+
+func TestCancellingTranscriptionClearsTheWait(t *testing.T) {
+	state := newWikiState(t)
+	voice := &state.wiki.voice
+	voice.busy = true
+	voice.heard = "上一次识别"
+	state.cancelWikiVoice()
+	if voice.busy || voice.heard != "" {
+		t.Fatalf("cancel left busy=%v heard=%q", voice.busy, voice.heard)
+	}
+}
+
+func TestASourceRowOpensTheCitedPage(t *testing.T) {
+	state := newWikiState(t)
+	state.openWikiRecent(0)
+	if len(state.wiki.sources) == 0 {
+		t.Fatal("the seeded concept resolved no sources")
+	}
+	want := state.wiki.sources[0].Path
+	state.Click(hitWikiSource.At(0))
+	if state.wiki.detail.Path != want {
+		t.Fatalf("open = %q, want source %q", state.wiki.detail.Path, want)
+	}
+}
+
+// A link written in the prose is a relation, not decoration. It used to keep
+// its label but lose its address, so the reader could see a cross-reference and
+// not follow it. The label now opens the cited page.
+// Rebuilding the index writes index.md; it must also let the reader see it.
+func TestReindexOpensTheIndexPage(t *testing.T) {
+	state := newWikiState(t)
+	state.setActiveSection(sectionWiki)
+	state.Click(hitWikiReindex)
+	if state.wiki.view != wikiViewResults || state.wiki.detail.Path != wiki.FileIndex {
+		t.Fatalf("view=%v open=%q, want the rebuilt index", state.wiki.view, state.wiki.detail.Path)
+	}
+}
+
+func TestStarringAWikiPagePersists(t *testing.T) {
+	state := newWikiState(t)
+	state.openWikiRecent(0)
+	path := state.wiki.detail.Path
+	body := state.wiki.detail.Body
+	if path == "" {
+		t.Fatal("no page opened")
+	}
+	before := state.wiki.detail.Starred
+	state.Click(hitWikiStar)
+	if state.wiki.detail.Starred == before {
+		t.Fatalf("star did not toggle: %v", state.wiki.detail.Starred)
+	}
+	read, err := state.wiki.bundle.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Starred != !before {
+		t.Fatalf("starred on disk = %v, want %v", read.Starred, !before)
+	}
+	if read.Body != body {
+		t.Fatalf("starring changed the body: %q -> %q", body, read.Body)
+	}
+	state.Click(hitWikiStar)
+	if state.wiki.detail.Starred != before {
+		t.Fatalf("second toggle left starred=%v", state.wiki.detail.Starred)
+	}
+}
+
+func TestABodyLinkOpensTheCitedPage(t *testing.T) {
+	state := newWikiState(t)
+	target, err := state.wiki.bundle.Write(wiki.Page{
+		Kind: wiki.KindConcept, Title: "正文链接目标", Confidence: wiki.ConfidenceLikely,
+		Body: "这是被引用的页面。\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := state.wiki.bundle.Write(wiki.Page{
+		Kind: wiki.KindConcept, Title: "正文链接来源", Confidence: wiki.ConfidenceLikely,
+		Body: "见 [" + "正文链接目标" + "](" + target + ")。\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := state.wiki.bundle.Read(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.showWikiDetail(page)
+	if len(state.wiki.bodyLinks) != 1 {
+		t.Fatalf("body links = %+v", state.wiki.bodyLinks)
+	}
+	if state.wiki.bodyLinks[0].Path != target {
+		t.Fatalf("resolved = %q, want %q", state.wiki.bodyLinks[0].Path, target)
+	}
+	state.Click(hitWikiBodyLink.At(0))
+	if state.wiki.detail.Path != target {
+		t.Fatalf("open = %q, want body link target %q", state.wiki.detail.Path, target)
+	}
+}
+
+func TestAnExternalBodyLinkOpensInTheDefaultBrowser(t *testing.T) {
+	state := newWikiState(t)
+	opened := ""
+	state.options.OpenURL = func(raw string) error {
+		opened = raw
+		return nil
+	}
+	source, err := state.wiki.bundle.Write(wiki.Page{
+		Kind: wiki.KindConcept, Title: "外部链接来源", Confidence: wiki.ConfidenceLikely,
+		Body: "见 [官网](https://example.com/docs)。\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := state.wiki.bundle.Read(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.showWikiDetail(page)
+	if len(state.wiki.bodyLinks) != 1 || !state.wiki.bodyLinks[0].External {
+		t.Fatalf("body links = %+v, want one external link", state.wiki.bodyLinks)
+	}
+	state.Click(hitWikiBodyLink.At(0))
+	if opened != "https://example.com/docs" {
+		t.Fatalf("opened = %q", opened)
+	}
+
+	bad, err := state.wiki.bundle.Write(wiki.Page{
+		Kind: wiki.KindConcept, Title: "危险链接来源", Confidence: wiki.ConfidenceLikely,
+		Body: "见 [本地程序](file:///C:/Windows/System32/calc.exe)。\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPage, err := state.wiki.bundle.Read(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.showWikiDetail(badPage)
+	opened = ""
+	state.Click(hitWikiBodyLink.At(0))
+	if opened != "" {
+		t.Fatalf("a non-web scheme reached the shell: %q", opened)
+	}
+	if state.wiki.status == "" || state.wiki.statusTone != wikiToneDanger {
+		t.Fatalf("bad link status = %q tone=%v", state.wiki.status, state.wiki.statusTone)
+	}
+}
+
 func TestRecentListOpensAPage(t *testing.T) {
 	state := newWikiState(t)
 	state.setActiveSection(sectionWiki)

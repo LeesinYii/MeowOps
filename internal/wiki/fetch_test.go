@@ -70,6 +70,16 @@ func TestFetchFollowsAnAllowedRedirect(t *testing.T) {
 	}
 }
 
+func TestFetchRefusesAPrivateAddressByDefault(t *testing.T) {
+	target, err := url.Parse("http://192.168.1.10/article")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFetchTarget(target, nil); err == nil {
+		t.Fatal("a private address was accepted with no allow-list")
+	}
+}
+
 // With no allow-list the default policy still refuses a loopback host: a URL
 // from a collection is not a licence to fetch from the reader's own machine.
 func TestFetchRefusesALoopbackByDefault(t *testing.T) {

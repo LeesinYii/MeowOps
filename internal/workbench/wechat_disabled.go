@@ -30,9 +30,11 @@ func wechatTabFromName(string) (wechatTab, bool) { return 0, false }
 // this build does not have. selfWXID is kept so a personal build's setting
 // survives a save made by a public one instead of being dropped.
 type wechatState struct {
-	importDir string
-	selfWXID  string
-	tab       wechatTab
+	importDir     string
+	selfWXID      string
+	tab           wechatTab
+	liveExport    bool
+	keepDecrypted bool
 }
 
 // weChatPageLabel names the page the menu will not show: nothing reads it while

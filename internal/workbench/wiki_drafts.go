@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -109,6 +110,9 @@ func (state *State) declareWikiDrafts(c ui.C) {
 			ui.Text(c, state.wikiDraftLine()).FontSize(metrics.FontSizeS).
 				Color(state.wikiDraftLineColor()).Grow(1).Ellipsis()
 			state.wikiActionButton(c, hitWikiRefresh, state.wikiText("Refresh", "刷新"), true, wikiButtonAction)
+			if state.wiki.open != "" {
+				state.wikiActionButton(c, hitWikiDraftFile, state.wikiText("Open file", "打开文件"), true, wikiButtonAction)
+			}
 		})
 		if len(view.drafts) == 0 {
 			state.declareWikiNoDrafts(c)
@@ -124,6 +128,21 @@ func (state *State) declareWikiDrafts(c ui.C) {
 			})
 		})
 	})
+}
+
+// revealWikiDraft opens the folder holding the draft that is on screen. The
+// page is kept out of the index and search on purpose, so there is no other
+// way for a person to take the text into their own editor.
+func (state *State) revealWikiDraft() {
+	view := &state.wiki
+	if view.bundle == nil || view.open == "" {
+		return
+	}
+	path := filepath.Join(view.bundle.Root(), filepath.FromSlash(view.open))
+	state.revealLocalPath(path,
+		state.wikiText("Draft file", "草稿文件"),
+		state.wikiText("Could not open the draft folder.", "无法打开草稿所在目录。"),
+		state.wikiText("The draft file no longer exists.", "草稿文件已不存在。"))
 }
 
 // declareWikiNoDrafts is the whole page when nothing is waiting. A draft list

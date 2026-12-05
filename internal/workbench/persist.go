@@ -58,11 +58,18 @@ type savedState struct {
 	WeChatImportDir           string             `json:"wechat_import_dir,omitempty"`
 	WeChatSelfWXID            string             `json:"wechat_self_wxid,omitempty"`
 	WeChatTab                 string             `json:"wechat_tab,omitempty"`
-	TabOrientation            string             `json:"tab_orientation,omitempty"`
-	TabDoubleClick            string             `json:"tab_double_click,omitempty"`
-	TabNumbers                bool               `json:"tab_numbers,omitempty"`
-	HiddenNav                 []string           `json:"hidden_nav,omitempty"`
-	HiddenNavGroups           []string           `json:"hidden_nav_groups,omitempty"`
+	// WeChatLiveExport is the reader's explicit consent to read the running
+	// WeChat client's database keys. A wxhelper build only makes the page
+	// possible; this is the switch that lets it decrypt anything.
+	WeChatLiveExport bool `json:"wechat_live_export,omitempty"`
+	// WeChatKeepDecrypted keeps keys.json and decrypted/ after a live export.
+	// It is off by default and only meaningful while WeChatLiveExport is on.
+	WeChatKeepDecrypted bool     `json:"wechat_keep_decrypted,omitempty"`
+	TabOrientation      string   `json:"tab_orientation,omitempty"`
+	TabDoubleClick      string   `json:"tab_double_click,omitempty"`
+	TabNumbers          bool     `json:"tab_numbers,omitempty"`
+	HiddenNav           []string `json:"hidden_nav,omitempty"`
+	HiddenNavGroups     []string `json:"hidden_nav_groups,omitempty"`
 	// NavGroupsSet marks a state file written after the first-level menu got its
 	// own switches. A file without it predates them, so the load applies the
 	// fresh-menu default once instead of reading "no hidden groups" as a choice.
@@ -645,6 +652,8 @@ func (state *State) snapshot() savedState {
 		WeChatImportDir:            state.wechat.importDir,
 		WeChatSelfWXID:             state.wechat.selfWXID,
 		WeChatTab:                  state.wechat.tab.name(),
+		WeChatLiveExport:           state.wechat.liveExport,
+		WeChatKeepDecrypted:        state.wechat.keepDecrypted,
 		TabOrientation:             state.tabOrientation.String(),
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabNumbers:                 state.tabNumbers,
@@ -1259,6 +1268,8 @@ func (state *State) restoreLocal(saved savedState) {
 	state.systemTools.historyRange = systemToolHistoryRangeFromString(saved.SystemToolsHistoryRange)
 	state.wechat.importDir = strings.TrimSpace(saved.WeChatImportDir)
 	state.wechat.selfWXID = strings.TrimSpace(saved.WeChatSelfWXID)
+	state.wechat.liveExport = saved.WeChatLiveExport
+	state.wechat.keepDecrypted = saved.WeChatLiveExport && saved.WeChatKeepDecrypted
 	if tab, ok := wechatTabFromName(saved.WeChatTab); ok {
 		state.wechat.tab = tab
 	}

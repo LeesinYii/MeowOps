@@ -20,6 +20,7 @@ func TestPageRoundTripKeepsEveryField(t *testing.T) {
 		Tags:        []string{"wechat", "audio"},
 		Starred:     true,
 		Sources:     []string{"wx-20260312-a1b2"},
+		Aliases:     []string{"SILK", "语音编码"},
 		Confidence:  ConfidenceVerified,
 		Body:        "# 是什么\n\n腾讯自研语音编码。\n",
 	}
@@ -49,11 +50,24 @@ func TestPageRoundTripKeepsEveryField(t *testing.T) {
 	if len(back.Sources) != 1 || back.Sources[0] != "wx-20260312-a1b2" {
 		t.Fatalf("sources = %v", back.Sources)
 	}
+	if len(back.Aliases) != 2 || back.Aliases[0] != "SILK" || back.Aliases[1] != "语音编码" {
+		t.Fatalf("aliases = %v", back.Aliases)
+	}
 	if back.Confidence != ConfidenceVerified {
 		t.Fatalf("confidence = %q", back.Confidence)
 	}
 	if !strings.HasPrefix(back.Body, "# 是什么") {
 		t.Fatalf("body = %q", back.Body)
+	}
+}
+
+func TestParseAcceptsTheLowercaseKindTheStandardUses(t *testing.T) {
+	page, err := Parse([]byte("---\ntype: concept\ntitle: 小写\n---\n\n正文\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Kind != KindConcept {
+		t.Fatalf("kind = %q, want Concept", page.Kind)
 	}
 }
 

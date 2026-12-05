@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -97,6 +98,12 @@ type wechatState struct {
 	loadErr   string
 	tab       wechatTab
 	importDir string
+	// liveExport is the reader's consent to read the running client's keys and
+	// decrypt its databases. It is saved with the window and off by default.
+	liveExport bool
+	// keepDecrypted leaves keys.json and decrypted/ behind after a live export.
+	// It is only meaningful while liveExport is on.
+	keepDecrypted bool
 
 	importing     bool
 	importStarted time.Time
@@ -573,7 +580,7 @@ func (state *State) selectedWeChatVoice() (wechat.Voice, bool) {
 func (state *State) isWeChatHit(id gfx.ID) bool {
 	return id == hitWeChatTabOverview || id == hitWeChatTabChat || id == hitWeChatTabArticles ||
 		id == hitWeChatTabVoice || id == hitWeChatTabSearch || id == hitWeChatImport ||
-		id == hitWeChatSync || id == hitWeChatChooseSource || id == hitWeChatSelfAccount || id == hitWeChatOnlySelf || id == hitWeChatRefresh || id == hitWeChatOpenArticle || id == hitWeChatPlayVoice ||
+		id == hitWeChatSync || id == hitWeChatChooseSource || id == hitWeChatSelfAccount || id == hitWeChatSettings || id == hitWeChatOnlySelf || id == hitWeChatRefresh || id == hitWeChatOpenArticle || id == hitWeChatPlayVoice ||
 		id == hitWeChatStopVoice || id == hitWeChatArticleStar || id == hitWeChatStarToggle || id == hitWeChatAddTag ||
 		id.Scope() == hitWeChatArticleTagRemove || id.Scope() == hitWeChatSearchMessages ||
 		id.Scope() == hitWeChatSearchArticles || id.Scope() == hitWeChatSearchVoices ||
@@ -690,6 +697,8 @@ func (state *State) handleWeChatClick(id gfx.ID) {
 		state.chooseWeChatSourceDir()
 	case hitWeChatSelfAccount:
 		state.openWeChatSelfAccountForm()
+	case hitWeChatSettings:
+		state.openWeChatSettings()
 	case hitWeChatOnlySelf:
 		state.wechat.messageOnlySelf = !state.wechat.messageOnlySelf
 		state.rebuildWeChatMessageRows()
@@ -738,7 +747,12 @@ func (state *State) handleWeChatClick(id gfx.ID) {
 		if !ok || article.URL == "" {
 			return
 		}
-		if err := state.options.OpenURL(article.URL); err != nil {
+		target, err := weChatArticleURL(article.URL)
+		if err != nil {
+			state.wechat.status = err.Error()
+			return
+		}
+		if err := state.options.OpenURL(target); err != nil {
 			state.wechat.status = err.Error()
 		}
 	case hitWeChatPlayVoice:
@@ -780,11 +794,46 @@ func (state *State) chooseWeChatExport() {
 	state.startWeChatImport(dir)
 }
 
+// weChatLiveExportAllowed reports whether the reader has turned on the one
+// path that reads the running WeChat client's database keys. A wxhelper build
+// only makes the page possible; this setting is the consent, and it is off
+// until the reader turns it on in the assistant's own settings.
+func (state *State) weChatLiveExportAllowed() bool {
+	return state.wechat.liveExport
+}
+
+// weChatArticleURL accepts only a web address for the "open article" action.
+// The URL came out of an archive that may be hand-edited; handing `file:` or a
+// custom scheme to the shell would open whatever the row named.
+func weChatArticleURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("article link is not valid: %w", err)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return "", errors.New("only http and https article links can be opened")
+	}
+	if parsed.Host == "" {
+		return "", errors.New("article link has no host")
+	}
+	return parsed.String(), nil
+}
+
 // startWeChatSync is the one-click path. It never asks for directories: the
 // account folder is remembered from a previous run or detected from the known
 // WeChat install locations, and the sync data folder is derived from it.
 func (state *State) startWeChatSync() {
 	if state.wechat.exporting || state.wechat.importing {
+		return
+	}
+	if !state.weChatLiveExportAllowed() {
+		state.wechat.status = state.wechatText2(
+			"Live sync is off. Import an existing export folder, or turn on live reading in WeChat settings.",
+			"实时同步已关闭。请导入已有导出目录，或在「微信设置」里开启实时读取。")
+		state.wakeWeChat()
 		return
 	}
 	source, err := state.weChatSource()
@@ -979,22 +1028,83 @@ func (state *State) runSaveWeChatSelfAccount(form *formDialog) string {
 	return ""
 }
 
+// openWeChatSettings is the assistant's own settings dialog. Live reading is
+// never turned on by a build tag or by launching an executable from a shell:
+// the reader turns it on here, sees what it does, and can turn it off again.
+// The second consent only appears while the first is on.
+func (state *State) openWeChatSettings() {
+	form := state.openForm(formDialog{
+		title: state.wechatText2("WeChat settings", "微信设置"),
+		description: state.wechatText2(
+			"Live reading is the only path that reads the running WeChat client's database keys. Importing an existing export folder never needs it.",
+			"实时读取是唯一会读取当前微信客户端数据库密钥的路径。只导入已有导出目录时不需要开启。"),
+		submit: state.wechatText2("Save", "保存"),
+		run:    (*State).runSaveWeChatSettings,
+	})
+	form.checkLabel = state.wechatText2("Read WeChat data live", "允许实时读取微信数据")
+	form.checkDescription = state.wechatText2(
+		"Motty reads the keys held by the running WeChat client and decrypts its local databases on this machine. Leave this off unless you are actively syncing.",
+		"Motty 会读取当前微信客户端持有的密钥，并在本机解密其数据库。除非正在主动同步，否则请保持关闭。")
+	form.checked = state.wechat.liveExport
+	form.check2Label = state.wechatText2("Keep decrypted copies", "保留解密副本")
+	form.check2Description = state.wechatText2(
+		"Debug only. keys.json and decrypted/ stay on disk after the run, and anyone who can read them can read the archive without WeChat.",
+		"仅用于调试。运行结束后 keys.json 和 decrypted/ 会留在磁盘上，能读取它们的人无需微信客户端也能读取归档。")
+	form.checked2 = state.wechat.keepDecrypted
+}
+
+func (state *State) runSaveWeChatSettings(form *formDialog) string {
+	live := form.checked
+	// Keeping decrypted copies has no meaning without a live export. Clearing
+	// the second switch too avoids a saved setting that would silently keep
+	// plaintext keys the next time live reading is turned on.
+	keep := live && form.checked2
+	state.wechat.liveExport = live
+	state.wechat.keepDecrypted = keep
+	state.save()
+	switch {
+	case !live:
+		state.wechat.status = state.wechatText2(
+			"Live reading is off. The assistant imports existing export folders only.",
+			"实时读取已关闭。助手只导入已有导出目录。")
+	case keep:
+		state.wechat.status = state.wechatText2(
+			"Live reading is on. Decrypted keys and databases will be kept after the run.",
+			"实时读取已开启。运行结束后会保留解密密钥和数据库副本。")
+	default:
+		state.wechat.status = state.wechatText2(
+			"Live reading is on. Decrypted keys and databases are removed after the run.",
+			"实时读取已开启。运行结束后会删除解密密钥和数据库副本。")
+	}
+	state.wakeWeChat()
+	return ""
+}
+
 // weChatExportConfig is the single place a run's configuration is built. The
 // reader's own account is a local setting; the data directory's wxid is a
 // different thing and stays in WXID. Nothing is guessed from a name in source.
 func (state *State) weChatExportConfig(source, output, dataRoot, wxid string) wechatexport.Config {
+	keep := state.wechat.liveExport && state.wechat.keepDecrypted
 	return wechatexport.Config{
-		Source:   source,
-		Output:   output,
-		DataRoot: dataRoot,
-		WXID:     wxid,
-		SelfWXID: state.wechat.selfWXID,
+		Source:        source,
+		Output:        output,
+		DataRoot:      dataRoot,
+		WXID:          wxid,
+		SelfWXID:      state.wechat.selfWXID,
+		KeepDecrypted: keep,
 	}
 }
 
 func (state *State) startWeChatExport(source, output, dataRoot, wxid string) {
 	wechatState := &state.wechat
 	if wechatState.exporting || wechatState.importing {
+		return
+	}
+	if !state.weChatLiveExportAllowed() {
+		wechatState.status = state.wechatText2(
+			"Live export is off; import an existing folder instead.",
+			"实时导出已关闭，请改为导入已有目录。")
+		state.wakeWeChat()
 		return
 	}
 	if strings.TrimSpace(output) == "" {

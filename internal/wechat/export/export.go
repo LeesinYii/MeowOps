@@ -60,6 +60,11 @@ type Config struct {
 	SampleRate   int
 	SkipASR      bool
 	SkipWAL      bool
+	// KeepDecrypted leaves keys.json and decrypted databases on disk after a run.
+	// The default is to remove them: the export's own artifacts are the articles,
+	// chats, voices and media, and the key material is only the way to read them
+	// once. Keeping it is an explicit debugging choice, not the normal outcome.
+	KeepDecrypted bool
 }
 
 // selfAccountWarning returns the note a run carries when no account was set.
@@ -132,6 +137,16 @@ func Run(ctx context.Context, config Config, progress func(Progress)) (Result, e
 	var result Result
 	if err := config.Validate(); err != nil {
 		return result, err
+	}
+	if !config.KeepDecrypted {
+		// The decrypted databases and the key file are the sensitive half of this
+		// pipeline. The export's result is the archive written beside them; once
+		// that exists, keeping the unlocked databases only widens the window in
+		// which another program can read every chat on this machine.
+		defer func() {
+			_ = os.Remove(config.KeysFile)
+			_ = os.RemoveAll(config.DecryptedDir)
+		}()
 	}
 	// Without a configured account the exporter cannot tell the reader's own
 	// messages from the other side's. It used to guess from a hard-coded

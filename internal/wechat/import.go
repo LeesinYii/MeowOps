@@ -565,6 +565,27 @@ func parseChatHTML(path string) (chatMeta, []chatMessage, error) {
 	return meta, messages, nil
 }
 
+// resolveExportPath turns a path from an export manifest into a file path that
+// is guaranteed to stay under root. The exporter writes relative paths today,
+// but an archive is external input: a hand-edited `src` or `wav` could name any
+// file on the machine, and the reader would open it as a chat image.
+func resolveExportPath(root, base, raw string) (string, bool) {
+	raw = filepath.FromSlash(strings.TrimSpace(raw))
+	if raw == "" {
+		return "", false
+	}
+	candidate := raw
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(base, candidate)
+	}
+	candidate = filepath.Clean(candidate)
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return candidate, true
+}
+
 func chatMedia(message chatMessage, chatDir string) (path, kind string, bytes int64, width, height, duration int, present bool, transcript string) {
 	if message.Extra == nil {
 		return "", "", 0, 0, 0, 0, false, ""
@@ -576,14 +597,17 @@ func chatMedia(message chatMessage, chatDir string) (path, kind string, bytes in
 	}
 	if rawPath != "" {
 		rawPath = strings.TrimPrefix(rawPath, "chat-export/")
-		if filepath.IsAbs(rawPath) {
-			path = rawPath
+		resolved, ok := resolveExportPath(chatDir, chatDir, rawPath)
+		if !ok {
+			path = ""
 		} else {
-			path = filepath.Join(chatDir, filepath.FromSlash(rawPath))
+			path = resolved
 		}
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			bytes = info.Size()
-			present = true
+		if path != "" {
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				bytes = info.Size()
+				present = true
+			}
 		}
 	}
 	width = anyInt(message.Extra["w"])
@@ -714,13 +738,27 @@ func (a *Archive) importVoices(ctx context.Context, dir string, progress func(Im
 		if entry.RowID == 0 {
 			continue
 		}
-		wav := filepath.Join(dir, "wav", filepath.FromSlash(entry.WAV))
-		if filepath.IsAbs(entry.WAV) {
-			wav = entry.WAV
+		wavRoot := filepath.Join(dir, "wav")
+		wav, ok := resolveExportPath(wavRoot, wavRoot, entry.WAV)
+		wavPath := entry.WAV
+		if !ok {
+			wavPath = ""
+		} else if filepath.IsAbs(filepath.FromSlash(wavPath)) {
+			// The archive stores paths relative to voice/wav; an absolute one is
+			// accepted only when it resolves inside that directory, and is then
+			// stored in the relative form the reader already understands.
+			rel, relErr := filepath.Rel(wavRoot, wav)
+			if relErr != nil {
+				wavPath = ""
+			} else {
+				wavPath = filepath.ToSlash(rel)
+			}
 		}
 		present := false
-		if info, err := os.Stat(wav); err == nil && !info.IsDir() {
-			present = true
+		if ok {
+			if info, err := os.Stat(wav); err == nil && !info.IsDir() {
+				present = true
+			}
 		}
 		text := ""
 		lang := ""
@@ -745,7 +783,7 @@ func (a *Archive) importVoices(ctx context.Context, dir string, progress func(Im
 				transcript = excluded.transcript, lang = excluded.lang, emotion = excluded.emotion,
 				media_local = excluded.media_local`,
 			entry.RowID, entry.SvrID, sessionID, entry.ChatName, entry.Sender, boolInt(entry.Self), entry.TS,
-			entry.Time, entry.MS, entry.Silk, entry.WAV, text, lang, emotion, boolInt(present))
+			entry.Time, entry.MS, entry.Silk, wavPath, text, lang, emotion, boolInt(present))
 		if err != nil {
 			return 0, err
 		}

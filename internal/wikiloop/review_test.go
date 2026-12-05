@@ -62,6 +62,17 @@ func reviewingModel(sources []string, answer func(string) (string, error)) *scri
 
 // A score is not a decoration: only a page that passed both the mechanical
 // gates and the review leaves drafts/. The frontmatter says who checked it.
+func TestAnUnknownVerdictIsMissingNotFound(t *testing.T) {
+	for _, value := range []string{"ok", "yes", "found-ish", ""} {
+		if got := normalizeReviewVerdict(value); got != "missing" {
+			t.Fatalf("normalizeReviewVerdict(%q) = %q, want missing", value, got)
+		}
+	}
+	if got := normalizeReviewVerdict("Paraphrased"); got != "paraphrased" {
+		t.Fatalf("normalizeReviewVerdict(Paraphrased) = %q", got)
+	}
+}
+
 func TestAReviewedRoundPromotesOnlyThePagesThatPass(t *testing.T) {
 	bundle, sources := loopBundle(t, 2)
 	model := reviewingModel(sources, nil)

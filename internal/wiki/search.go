@@ -25,6 +25,7 @@ type Hit struct {
 const (
 	weightTitleExact = 120
 	weightTitle      = 60
+	weightAlias      = 48
 	weightTag        = 34
 	weightDesc       = 22
 	weightBody       = 8
@@ -119,18 +120,26 @@ func scorePage(page Page, tokens []string, needle string) (Hit, bool) {
 		tags.WriteByte(' ')
 	}
 	tagText := tags.String()
+	var aliases strings.Builder
+	for _, alias := range page.Aliases {
+		aliases.WriteString(strings.ToLower(alias))
+		aliases.WriteByte(' ')
+	}
+	aliasText := aliases.String()
 
 	score := 0
 	found := 0
 	best := ""
 	titleNames := needle != "" && strings.Contains(title, needle)
 	tagNames := needle != "" && strings.Contains(tagText, needle)
+	aliasNames := needle != "" && strings.Contains(aliasText, needle)
 	for _, token := range tokens {
 		tokenTitle := strings.Contains(title, token)
 		tokenBody := strings.Contains(body, token)
+		tokenAlias := strings.Contains(aliasText, token)
 		tokenTag := strings.Contains(tagText, token)
 		tokenDesc := strings.Contains(description, token)
-		if !tokenTitle && !tokenBody && !tokenTag && !tokenDesc {
+		if !tokenTitle && !tokenBody && !tokenAlias && !tokenTag && !tokenDesc {
 			continue
 		}
 		found++
@@ -138,6 +147,12 @@ func scorePage(page Page, tokens []string, needle string) (Hit, bool) {
 			score += weightTitle
 			if best == "" {
 				best = "title"
+			}
+		}
+		if tokenAlias {
+			score += weightAlias
+			if best == "" {
+				best = "alias"
 			}
 		}
 		if tokenTag {
@@ -170,14 +185,18 @@ func scorePage(page Page, tokens []string, needle string) (Hit, bool) {
 		score += weightTitleExact
 		best = "title"
 	}
+	if needle != "" && strings.Contains(aliasText, needle) {
+		score += weightAlias
+		best = "alias"
+	}
 	if len(tokens) > 1 && float64(found)/float64(len(tokens)) < minCoverage {
 		return Hit{}, false
 	}
-	// A page whose title names the query is about it. Anything else has to say
-	// the words near each other: an article that mentions 知识 in one section and
-	// 管理 two screens later is not about 知识管理, however many of the words it
-	// happens to contain.
-	if len(tokens) > 1 && !titleNames && !tagNames {
+	// A page whose title, alias or tag names the query is about it. Anything
+	// else has to say the words near each other: an article that mentions 知识 in
+	// one section and 管理 two screens later is not about 知识管理, however many
+	// of the words it happens to contain.
+	if len(tokens) > 1 && !titleNames && !tagNames && !aliasNames {
 		need := min(2, len(tokens))
 		if !bodyProximity(body, tokens, need) {
 			return Hit{}, false

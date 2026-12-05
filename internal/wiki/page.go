@@ -107,8 +107,12 @@ type Page struct {
 	Published time.Time
 	// Updated is when this page last changed under maintenance. It is what a
 	// reader should trust when the published date is old.
-	Updated    time.Time
-	Tags       []string
+	Updated time.Time
+	Tags    []string
+	// Aliases are other names a reader may use for this page. They are not
+	// separate pages: they widen search and duplicate detection without adding a
+	// second identity to the bundle.
+	Aliases    []string
 	Starred    bool
 	Sources    []string
 	Confidence Confidence
@@ -143,6 +147,7 @@ type frontmatter struct {
 	Published   string   `yaml:"published,omitempty"`
 	Updated     string   `yaml:"updated,omitempty"`
 	Tags        []string `yaml:"tags,omitempty"`
+	Aliases     []string `yaml:"aliases,omitempty"`
 	Starred     bool     `yaml:"starred,omitempty"`
 	Sources     []string `yaml:"sources,omitempty"`
 	Confidence  string   `yaml:"confidence,omitempty"`
@@ -172,9 +177,29 @@ func (page Page) Dir() string {
 	return path.Dir(page.Path)
 }
 
+// normalizeKind accepts the lower-case spelling the standard's examples use
+// and the canonical spelling the program writes. A hand-written `type: concept`
+// is the same page as `type: Concept`; treating it as an unknown kind would
+// make the documented example fail every kind-specific check.
+func normalizeKind(value string) Kind {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "source":
+		return KindSource
+	case "concept":
+		return KindConcept
+	case "project":
+		return KindProject
+	case "claim":
+		return KindClaim
+	case "person":
+		return KindPerson
+	}
+	return Kind(strings.TrimSpace(value))
+}
+
 // Format renders the page as the bytes written to disk.
 func (page Page) Format() ([]byte, error) {
-	kind := page.Kind
+	kind := normalizeKind(string(page.Kind))
 	if kind == "" {
 		kind = KindSource
 	}
@@ -186,6 +211,7 @@ func (page Page) Format() ([]byte, error) {
 		URL:         strings.TrimSpace(page.URL),
 		Author:      strings.TrimSpace(page.Author),
 		Tags:        normalizeTags(page.Tags),
+		Aliases:     normalizeTags(page.Aliases),
 		Starred:     page.Starred,
 		Sources:     normalizeRefs(page.Sources),
 		Confidence:  string(page.Confidence),
@@ -227,7 +253,7 @@ func Parse(data []byte) (Page, error) {
 		return Page{}, fmt.Errorf("wiki: read frontmatter: %w", err)
 	}
 	page := Page{
-		Kind:        Kind(strings.TrimSpace(fm.Type)),
+		Kind:        normalizeKind(fm.Type),
 		Title:       strings.TrimSpace(fm.Title),
 		Description: strings.TrimSpace(fm.Description),
 		Origin:      strings.TrimSpace(fm.Origin),
@@ -236,6 +262,7 @@ func Parse(data []byte) (Page, error) {
 		Published:   parseDate(fm.Published),
 		Updated:     parseDate(fm.Updated),
 		Tags:        normalizeTags(fm.Tags),
+		Aliases:     normalizeTags(fm.Aliases),
 		Starred:     fm.Starred,
 		Sources:     normalizeRefs(fm.Sources),
 		Confidence:  Confidence(strings.TrimSpace(fm.Confidence)),

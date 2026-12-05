@@ -13,15 +13,21 @@ import (
 	"motty/internal/wiki"
 )
 
-// wikiPullLimit is how many articles one pass queues. A bundle is built up over
-// several passes rather than in one: fetching tens of thousands of pages in one
-// go takes hours, and the host answers a burst of requests with a challenge page.
-const wikiPullLimit = 120
-
-// wikiPullWorkers is how many pages one pass fetches at once. The host rate
-// limits by client, so a small number in flight keeps the whole pass fast without
-// tripping the challenge.
-const wikiPullWorkers = 3
+const (
+	// wikiPullLimit is how many articles one pass queues. A bundle is built up
+	// over several passes rather than in one: fetching tens of thousands of pages
+	// in one go takes hours, and the host answers a burst of requests with a
+	// challenge page.
+	wikiPullLimit = 120
+	// wikiPullWorkers is how many pages one pass fetches at once.
+	wikiPullWorkers = 3
+	// The archive is a WeChat archive, so the only hosts a material fetch should
+	// reach are its article hosts. An archived URL can point anywhere; without
+	// this list a hostile archive row could turn the fetch into a request to an
+	// unrelated service.
+	wikiArticleHost = "mp.weixin.qq.com"
+	wikiShortHost   = "weixin.qq.com"
+)
 
 // wikiCanPull says this build can take material out of the WeChat archive.
 func (state *State) wikiCanPull() bool { return true }
@@ -131,7 +137,9 @@ func deliverWeChatMaterial(archive *wechat.Archive, bundle *wiki.Bundle, limit i
 				page.Body = wikiArticlePlaceholder(article)
 				// Each fetch is bounded, so one slow page cannot hold the pass.
 				fetchCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-				got, fetchErr := wiki.Fetch(fetchCtx, article.URL, wiki.FetchOptions{})
+				got, fetchErr := wiki.Fetch(fetchCtx, article.URL, wiki.FetchOptions{
+					AllowedHosts: []string{wikiArticleHost, wikiShortHost},
+				})
 				cancel()
 				if fetchErr == nil && strings.TrimSpace(got.Body) != "" {
 					page.Body = got.Body

@@ -173,6 +173,20 @@ func TestWikiPageScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The mark pressed once: the filled star is the only sign the reader gets
+	// that this article is now in their short list, so it is checked by eye.
+	state.Click(hitWikiStar)
+	if err := view.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Screenshot(filepath.Join(shots, "wiki-page-starred.png")); err != nil {
+		t.Fatal(err)
+	}
+	state.Click(hitWikiStar)
+	if err := view.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
 	// A machine with no recogniser says so after a press of the microphone, and
 	// the sentence carries the button that fixes it. The setup form itself is a
 	// workbench form like the others; it is not drawn here because the headless

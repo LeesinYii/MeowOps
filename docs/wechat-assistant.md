@@ -8,6 +8,23 @@ all stored in `%APPDATA%\motty\wechat\archive.db`.
 It is a personal feature. Nothing else in the window needs it, and a public
 build leaves it out.
 
+## Consent, keys, and cleanup
+
+Building with `wxhelper` makes the page available; it is not consent to read
+another process's database keys. Live sync therefore needs a second, explicit
+switch in the assistant itself: open **Settings** on the WeChat assistant and
+turn on **Read WeChat data live**. The switch is off until the reader turns it
+on, is saved with the window, and can be turned off again from the same dialog.
+
+Without it the page offers only **Import data**, which reads a folder produced
+by an earlier export. A live run writes `keys.json` and `decrypted/` under the
+output directory while it works, then removes both unless **Keep decrypted
+copies** is also turned on in the same dialog. That second switch is for
+debugging only: `keys.json` and `decrypted/` are plaintext and anyone who can
+read them can read the archive without WeChat. The archive itself
+(`archive.db`) is a plain SQLite file: it is not encrypted at rest, and the
+Windows account's file permissions are the only boundary around it.
+
 ## Building it in
 
 Every file the assistant owns is behind the `wxhelper` build tag.
@@ -24,7 +41,7 @@ it.
 Without the tag the page does not exist: `navPageAvailable(navPageWechat)` is
 false, so the rail row, the bar button, the command-palette entry and the
 `sectionWechat` body all go away. `internal/workbench/wechat_disabled.go` is the
-only file of the feature that is compiled then, and it holds nothing but the two
+only file of the feature that is compiled then, and it holds nothing but the
 state fields the saved window keeps and empty handlers.
 
 ## What belongs to the feature

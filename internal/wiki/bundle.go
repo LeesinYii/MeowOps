@@ -305,6 +305,69 @@ func (bundle *Bundle) write(page Page) (string, error) {
 	return rel, nil
 }
 
+// SetStarred writes only the reader's mark on a page. It edits the frontmatter
+// line in place instead of formatting the whole page, so a source's body and
+// any fields another tool wrote are left byte-for-byte alone.
+func (bundle *Bundle) SetStarred(rel string, starred bool) (Page, error) {
+	bundle.mu.Lock()
+	defer bundle.mu.Unlock()
+	file, err := bundle.abs(rel)
+	if err != nil {
+		return Page{}, err
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return Page{}, fmt.Errorf("wiki: read %s: %w", rel, err)
+	}
+	if _, err := Parse(data); err != nil {
+		return Page{}, fmt.Errorf("wiki: read %s: %w", rel, err)
+	}
+	crlf := strings.Contains(string(data), "\r\n")
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "---" {
+		return Page{}, fmt.Errorf("wiki: write %s: no frontmatter block", rel)
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return Page{}, fmt.Errorf("wiki: write %s: unterminated frontmatter", rel)
+	}
+	starLine := -1
+	for i := 1; i < end; i++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "starred:") {
+			starLine = i
+			break
+		}
+	}
+	switch {
+	case starred && starLine >= 0:
+		lines[starLine] = "starred: true"
+	case starred:
+		lines = append(lines[:end], append([]string{"starred: true"}, lines[end:]...)...)
+	case starLine >= 0:
+		lines = append(lines[:starLine], lines[starLine+1:]...)
+	}
+	out := strings.Join(lines, "\n")
+	if crlf {
+		out = strings.ReplaceAll(out, "\n", "\r\n")
+	}
+	if err := WriteFileAtomic(file, []byte(out), 0o644); err != nil {
+		return Page{}, fmt.Errorf("wiki: write %s: %w", rel, err)
+	}
+	page, err := Parse([]byte(out))
+	if err != nil {
+		return Page{}, fmt.Errorf("wiki: read %s after write: %w", rel, err)
+	}
+	page.Path = rel
+	return page, nil
+}
+
 // freePath returns dir/slug.md, adding -2, -3 and so on when that name is taken.
 func (bundle *Bundle) freePath(dir, slug string) (string, error) {
 	candidate := path.Join(dir, slug+".md")

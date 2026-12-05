@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestSearchFindsAPageByItsAlias(t *testing.T) {
+	bundle := newTestBundle(t)
+	writeFile(t, bundle, DirConcepts+"/silk.md",
+		"---\ntype: Concept\ntitle: 微信语音编码\naliases: [SILK, 丝路]\n---\n\n腾讯自研的编码。\n")
+	hits, err := bundle.Search("SILK", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Page.Title != "微信语音编码" {
+		t.Fatalf("alias search = %+v", hits)
+	}
+	if hits[0].Matched != "alias" {
+		t.Fatalf("matched = %q, want alias", hits[0].Matched)
+	}
+}
+
 func TestSearchRanksATitleMatchAboveABodyMatch(t *testing.T) {
 	bundle := newTestBundle(t)
 	writeFile(t, bundle, DirSources+"/one.md",

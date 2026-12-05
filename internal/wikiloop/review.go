@@ -104,6 +104,24 @@ func sectionClaim(body, heading string) string {
 	return ""
 }
 
+// normalizeReviewVerdict is the only place a reviewer's word becomes a verdict.
+// Models occasionally answer "ok" or "yes" instead of the four named values; an
+// unrecognized word must not be scored as found, because that would let a
+// format slip turn into a passed page.
+func normalizeReviewVerdict(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "found":
+		return "found"
+	case "paraphrased":
+		return "paraphrased"
+	case "missing":
+		return "missing"
+	case "invented":
+		return "invented"
+	}
+	return "missing"
+}
+
 // reviewPrompt carries the page and exactly the sources it cites. Anything
 // else in the library would only invite the reviewer to judge the page by
 // pages that are not its evidence.
@@ -148,7 +166,7 @@ func (current *round) reviewOne(ctx context.Context, page wiki.Page, draft strin
 	for index, item := range items {
 		check := wiki.ClaimCheck{Section: item.Section, Claim: item.Claim}
 		if index < len(reply.Checks) {
-			check.Verdict = strings.ToLower(strings.TrimSpace(reply.Checks[index].Verdict))
+			check.Verdict = normalizeReviewVerdict(reply.Checks[index].Verdict)
 			check.Source = reply.Checks[index].Source
 			check.Why = reply.Checks[index].Why
 		} else {

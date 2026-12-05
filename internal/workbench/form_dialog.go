@@ -26,6 +26,7 @@ var (
 	hitFormCancel    = tree.ID(formDialogHits, "form-cancel")
 	hitFormClose     = tree.ID(formDialogHits, "form-close")
 	hitFormCheckbox  = tree.ID(formDialogHits, "form-checkbox")
+	hitFormCheckbox2 = tree.ID(formDialogHits, "form-checkbox-2")
 )
 
 const maxFormFields = 5
@@ -74,13 +75,17 @@ type formDialog struct {
 	testNote string
 	// A form may ask for explicit consent after its fields. The caller owns
 	// the label, explanation and saved value; other forms have no checkbox.
-	checkLabel, checkDescription string
-	checked                      bool
-	fields                       [maxFormFields]formField
-	count                        int
-	dialogError                  string
-	dialogErrorSelection         ui.TextSelectionState // what the user selected of dialogError, to copy it
-	run                          func(*State, *formDialog) string
+	// A second consent exists because the WeChat settings need both the consent
+	// to read keys and the consent to keep the decrypted copies.
+	checkLabel, checkDescription   string
+	checked                        bool
+	check2Label, check2Description string
+	checked2                       bool
+	fields                         [maxFormFields]formField
+	count                          int
+	dialogError                    string
+	dialogErrorSelection           ui.TextSelectionState // what the user selected of dialogError, to copy it
+	run                            func(*State, *formDialog) string
 	// cancel, if set, runs instead of closing when the user cancels; a form that
 	// stands between two screens uses it to go back.
 	cancel func(*State)
@@ -147,6 +152,10 @@ func (state *State) clickForm(id gfx.ID) {
 	case hitFormCheckbox:
 		if state.form.checkLabel != "" {
 			state.form.checked = !state.form.checked
+		}
+	case hitFormCheckbox2:
+		if state.form.check2Label != "" {
+			state.form.checked2 = !state.form.checked2
 		}
 	case hitFormSubmit:
 		state.submitForm()
@@ -238,7 +247,10 @@ func (form *formDialog) bodyHeight(theme *base.Theme) float32 {
 		height += form.slotHeight(theme, index)
 	}
 	if form.checkLabel != "" {
-		height += 72
+		height += 80
+	}
+	if form.check2Label != "" {
+		height += 80
 	}
 	return height
 }
@@ -294,6 +306,8 @@ func (state *State) declareFormDialog(c ui.C) {
 	initial := hitFormSubmit
 	if form.count > 0 {
 		initial = hitFormFieldList.At(0)
+	} else if form.checkLabel != "" {
+		initial = hitFormCheckbox
 	}
 	viewport := dialogViewport(c)
 	bodyHeight := form.bodyHeight(c.Theme()) + state.formProblemHeight(c.Canvas(), form.formProblem())
@@ -335,17 +349,26 @@ func (state *State) declareFormDialogBody(c ui.C) {
 	column.Children(func() {
 		state.declareFormFields(c)
 		if form.checkLabel != "" {
-			ui.Column(c).Height(72).Gap(2).PadSides(8, 0, 4, 0).Children(func() {
-				ui.Row(c).Height(24).Items(ui.Center).Children(func() {
-					ui.Checkbox(c, state.pageFlag(form.checked), form.checkLabel).Hit(hitFormCheckbox, form.checkLabel)
-				})
-				ui.Paragraph(c, form.checkDescription, 2).FontSize(metrics.FontSizeS).LineHeight(16).Color(state.pal.muted).MarginSides(0, 0, 0, 28)
-			})
+			state.declareFormCheckbox(c, hitFormCheckbox, form.checkLabel, form.checkDescription, &form.checked)
+		}
+		if form.check2Label != "" {
+			state.declareFormCheckbox(c, hitFormCheckbox2, form.check2Label, form.check2Description, &form.checked2)
 		}
 		state.problemWrapC(c, form.dialogError)
 		if form.dialogError == "" && form.testNote != "" {
 			ui.Paragraph(c, form.testNote, 0).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.success).LineHeight(formProblemLine)
 		}
+	})
+}
+
+// declareFormCheckbox draws one consent row: the box and its label, then the
+// explanation under it. The caller owns the value the box writes.
+func (state *State) declareFormCheckbox(c ui.C, id gfx.ID, label, description string, value *bool) {
+	ui.Column(c).Height(80).Gap(2).PadSides(8, 0, 4, 0).Children(func() {
+		ui.Row(c).Height(24).Items(ui.Center).Children(func() {
+			ui.Checkbox(c, state.pageFlag(*value), label).Hit(id, label)
+		})
+		ui.Paragraph(c, description, 3).FontSize(metrics.FontSizeS).LineHeight(16).Color(state.pal.muted).MarginSides(0, 0, 0, 28)
 	})
 }
 

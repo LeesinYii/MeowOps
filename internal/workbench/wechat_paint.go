@@ -48,13 +48,23 @@ func (state *State) declareWeChatWorkspace(c ui.C) {
 			ui.Text(c, state.wechatText2("Local archives and search", "本地档案与检索")).
 				FontSize(12).Color(pal.muted).Shrink(0).MarginSides(0, 0, 0, 6)
 			ui.Slot(c).Grow(1).MinWidth(4)
-			syncLabel := state.wechatText2("Sync now", "一键同步")
-			if wechatState.exporting || wechatState.importing {
-				syncLabel = state.wechatText2("Syncing…", "同步中…")
+			if state.weChatLiveExportAllowed() {
+				syncLabel := state.wechatText2("Sync now", "一键同步")
+				if wechatState.exporting || wechatState.importing {
+					syncLabel = state.wechatText2("Syncing…", "同步中…")
+				}
+				syncWidth := toolbarButtonWidth(c.Canvas(), syncLabel, true)
+				state.declareButtonSized(c, hitWeChatSync, syncLabel, iconRefresh, true, false, !wechatState.exporting && !wechatState.importing, toolbarFont, false).
+					Size(syncWidth, 28)
+			} else {
+				// A build can carry the assistant without carrying consent to read
+				// another process's database keys. In that state the only honest
+				// primary action is importing a folder that already exists.
+				importLabel := state.wechatText2("Import data", "导入数据")
+				importWidth := toolbarButtonWidth(c.Canvas(), importLabel, true)
+				state.declareButtonSized(c, hitWeChatImport, importLabel, iconFolderOpen, true, false, !wechatState.exporting && !wechatState.importing, toolbarFont, false).
+					Size(importWidth, 28)
 			}
-			syncWidth := toolbarButtonWidth(c.Canvas(), syncLabel, true)
-			state.declareButtonSized(c, hitWeChatSync, syncLabel, iconRefresh, true, false, !wechatState.exporting && !wechatState.importing, toolbarFont, false).
-				Size(syncWidth, 28)
 			// The reader's own account is configuration, not a name compiled into
 			// the program. The label says whether it is set so an unattributed
 			// export is something the reader can notice and fix.
@@ -65,6 +75,10 @@ func (state *State) declareWeChatWorkspace(c ui.C) {
 			selfWidth := toolbarButtonWidth(c.Canvas(), selfLabel, false)
 			state.declareButtonSized(c, hitWeChatSelfAccount, selfLabel, iconSettings, false, false, true, toolbarFont, false).
 				Size(selfWidth, 28)
+			settingsLabel := state.wechatText2("Settings", "微信设置")
+			settingsWidth := toolbarButtonWidth(c.Canvas(), settingsLabel, false)
+			state.declareButtonSized(c, hitWeChatSettings, settingsLabel, iconSettings, false, false, true, toolbarFont, false).
+				Size(settingsWidth, 28)
 			refreshLabel := state.wechatText2("Refresh", "刷新")
 			refreshWidth := toolbarButtonWidth(c.Canvas(), refreshLabel, true)
 			state.declareButtonSized(c, hitWeChatRefresh, refreshLabel, iconRefresh, false, false, !wechatState.importing && !wechatState.exporting, toolbarFont, false).
@@ -322,18 +336,24 @@ func (state *State) declareWeChatOverview(c ui.C) {
 			state.declareWeChatMetaLine(c, state.wechatText2("Important articles", "重点文章"), fmt.Sprintf("%d", wechatState.overview.Starred))
 			state.declareWeChatMetaLine(c, state.wechatText2("Tags", "标签"), fmt.Sprintf(state.wechatText2("%d tags · %d articles", "%d 个标签 · %d 篇文章"), wechatState.overview.Tags, wechatState.overview.Tagged))
 			ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-				setSourceLabel := state.wechatText2("Set WeChat folder", "设置微信目录")
-				setSourceWidth := toolbarButtonWidth(c.Canvas(), setSourceLabel, false)
-				state.declareButtonSized(c, hitWeChatChooseSource, setSourceLabel, iconFolderOpen, false, false,
-					!wechatState.importing && !wechatState.exporting, toolbarFont, false).Size(setSourceWidth, 28)
+				if state.weChatLiveExportAllowed() {
+					setSourceLabel := state.wechatText2("Set WeChat folder", "设置微信目录")
+					setSourceWidth := toolbarButtonWidth(c.Canvas(), setSourceLabel, false)
+					state.declareButtonSized(c, hitWeChatChooseSource, setSourceLabel, iconFolderOpen, false, false,
+						!wechatState.importing && !wechatState.exporting, toolbarFont, false).Size(setSourceWidth, 28)
+				}
 				importLabel := state.wechatText2("Import existing data", "导入已有数据")
 				importWidth := toolbarButtonWidth(c.Canvas(), importLabel, false)
 				state.declareButtonSized(c, hitWeChatImport, importLabel, iconFolderOpen, false, false,
 					!wechatState.importing && !wechatState.exporting, toolbarFont, false).Size(importWidth, 28)
 			})
-			ui.Text(c, state.wechatText2("Sync reads the local WeChat data automatically. Import is only for a folder produced by an earlier sync.",
-				"同步会自动读取本机微信数据；「导入已有数据」只用于载入之前同步生成的目录。")).
-				FontSize(11).Color(pal.muted).MarginSides(6, 0, 4, 0).Ellipsis()
+			note := state.wechatText2("Import reads a folder produced by an earlier sync.",
+				"「导入已有数据」读取之前同步生成的目录。")
+			if state.weChatLiveExportAllowed() {
+				note = state.wechatText2("Sync reads the local WeChat data automatically. Import is only for a folder produced by an earlier sync.",
+					"同步会自动读取本机微信数据；「导入已有数据」只用于载入之前同步生成的目录。")
+			}
+			ui.Text(c, note).FontSize(11).Color(pal.muted).MarginSides(6, 0, 4, 0).Ellipsis()
 		})
 	})
 	ui.Slot(c).Height(10).Shrink(0)

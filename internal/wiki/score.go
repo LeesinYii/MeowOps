@@ -203,31 +203,25 @@ func traceability(review Review) traceabilityResult {
 	checks := 6
 	found := 0
 	paraphrased := 0
-	missing := 0
-	for _, check := range review.Checks {
+	for index, check := range review.Checks {
+		if index >= checks {
+			break
+		}
 		switch strings.ToLower(strings.TrimSpace(check.Verdict)) {
 		case "found":
 			found++
 		case "paraphrased":
 			paraphrased++
-		case "missing":
-			missing++
 		case "invented":
 			return traceabilityResult{0, true, "评审指出捏造：" + check.Claim}
 		}
 	}
-	if found+paraphrased > checks {
-		found = checks
-	}
-	// Each missing claim costs five points out of thirty; paraphrases are
-	// found with a note, because rephrasing is not fabrication.
-	lost := missing
-	if lost > checks {
-		lost = checks
-	}
-	percent := int(math.Round(float64(checks-lost) * 100 / float64(checks)))
+	// A verdict the reviewer did not return is missing evidence, not a free
+	// pass. In particular "ok", "yes" or a model's own wording must not count as
+	// found: only the four verdicts the standard names have meaning here.
+	percent := int(math.Round(float64(found+paraphrased) * 100 / float64(checks)))
 	why := fmt.Sprintf("%d/%d 条结论在原文找到（%d 条是改写，%d 条找不到）",
-		found+paraphrased, checks, paraphrased, missing)
+		found+paraphrased, checks, paraphrased, checks-found-paraphrased)
 	if review.Fabricated {
 		return traceabilityResult{0, true, why}
 	}
@@ -400,7 +394,8 @@ func overlap(a, b map[string]bool) float64 {
 func formatScore(page Page) (int, string) {
 	points := 0
 	if strings.TrimSpace(page.Title) != "" && page.Kind == KindConcept &&
-		page.Confidence.known() && len(page.Sources) >= 2 && !page.Updated.IsZero() {
+		page.Confidence.known() && len(page.Sources) >= 2 && !page.Updated.IsZero() &&
+		hasOneLineStatement(page.Body) {
 		points++
 	}
 	sections := 0
@@ -434,6 +429,23 @@ func formatScore(page Page) (int, string) {
 		points++
 	}
 	return points * 20, fmt.Sprintf("五项格式检查过了 %d 项", points)
+}
+
+// hasOneLineStatement reports whether the page carries the bold sentence the
+// standard treats as its thesis. It is part of format rather than review: a
+// missing thesis is a malformed page, not a claim the reviewer can rescue.
+func hasOneLineStatement(body string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "**一句话**") {
+			continue
+		}
+		claim := strings.TrimSpace(strings.TrimPrefix(trimmed, "**一句话**"))
+		claim = strings.TrimSpace(strings.TrimPrefix(claim, "："))
+		claim = strings.TrimSpace(strings.TrimPrefix(claim, ":"))
+		return claim != "" && claim != "（一句话为空）"
+	}
+	return false
 }
 
 // sectionBody is the text under one heading, up to the next heading.

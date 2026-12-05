@@ -1,12 +1,16 @@
 package workbench
 
 import (
+	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
@@ -35,7 +39,11 @@ type wikiPageState struct {
 	drafts []wiki.Page
 	detail wiki.Page
 	open   string
-	status string
+	// sources are the pages this detail cites, resolved when it was opened. The
+	// frontmatter keeps the citation; this slice is what the reader can click.
+	sources       []wiki.Page
+	sourceMissing []string
+	status        string
 	// statusTone is what kind of news the status line carries. The colour of
 	// the line under the actions follows it, so a failure is never painted in
 	// the colour of a note.
@@ -82,6 +90,11 @@ type wikiPageState struct {
 	// blocks is the open page's body, already cut into paragraphs and headings.
 	// Re-parsing it on every paint would repeat work a page change already did.
 	blocks []wikiBlock
+	// bodyLinks are the internal links written in the body, in the order their
+	// tokens appear. A block token points into this list by index; a link
+	// whose target is not a page in the bundle is kept but has no path, so a
+	// missing cross-reference is visible instead of silently inert.
+	bodyLinks []wikiBodyLink
 	// detailEmpty says the open page has no readable text at all. It is decided
 	// when the page is opened, because the paint runs every frame and cleaning
 	// an eight-megabyte body per frame to ask the same question is work that
@@ -99,6 +112,27 @@ type wikiBlock struct {
 	Heading bool
 	Level   int
 	Text    string
+	// Runs are the same paragraph split at its links. Text remains the plain
+	// fallback for tests and for blocks without links; a block with links is
+	// laid out from Runs so its labels can be pressed.
+	Runs []wikiBlockRun
+}
+
+// wikiBlockRun is one run of a paragraph: text, and when Ref is not empty the
+// page it links to. Link is the index into wikiPageState.bodyLinks once the
+// open page has been resolved; -1 means plain text.
+type wikiBlockRun struct {
+	Text string
+	Ref  string
+	Link int
+}
+
+// wikiBodyLink is one link written in the body, resolved against the bundle.
+type wikiBodyLink struct {
+	Ref      string
+	Path     string
+	Missing  bool
+	External bool
 }
 
 // wikiPullResult is what a delivery pass did. taken is filled in by the pass
@@ -211,6 +245,7 @@ func (state *State) resetWikiView() {
 	view.open = ""
 	view.detail = wiki.Page{}
 	view.blocks = nil
+	view.bodyLinks = nil
 	view.detailEmpty = false
 	view.issues = nil
 	state.setWikiStatus("", wikiToneQuiet)
@@ -256,10 +291,135 @@ func (state *State) showWikiDetail(page wiki.Page) {
 	view.open = page.Path
 	view.detail = page
 	view.blocks = wikiBodyBlocks(page.Body)
+	view.bodyLinks = nil
+	if view.bundle != nil {
+		for bi := range view.blocks {
+			for ri := range view.blocks[bi].Runs {
+				ref := strings.TrimSpace(view.blocks[bi].Runs[ri].Ref)
+				if ref == "" {
+					continue
+				}
+				link := wikiBodyLink{Ref: ref}
+				if strings.Contains(ref, "://") {
+					link.External = true
+				} else if target, err := view.bundle.PageByRef(ref); err == nil {
+					link.Path = target.Path
+				} else {
+					link.Missing = true
+				}
+				view.bodyLinks = append(view.bodyLinks, link)
+				view.blocks[bi].Runs[ri].Link = len(view.bodyLinks) - 1
+			}
+		}
+	}
+	view.sources = nil
+	view.sourceMissing = nil
+	if view.bundle != nil {
+		seen := map[string]bool{}
+		for _, ref := range page.Sources {
+			source, err := view.bundle.PageByRef(ref)
+			if err != nil {
+				view.sourceMissing = append(view.sourceMissing, ref)
+				continue
+			}
+			if source.Path != "" && !seen[source.Path] {
+				seen[source.Path] = true
+				view.sources = append(view.sources, source)
+			}
+		}
+	}
 	// Both tests are kept as they were: the blocks are what the page draws, and
 	// the cleaned body answers the one case the blocks cannot — a body that is
 	// nothing but marks.
 	view.detailEmpty = len(view.blocks) == 0 && strings.TrimSpace(wikiReadableBody(page.Body)) == ""
+}
+
+// openWikiSource follows a citation. The source opens in the same reading pane,
+// with its own provenance and source list; Esc or Back returns to the question.
+func (state *State) openWikiSource(index int) {
+	view := &state.wiki
+	if index < 0 || index >= len(view.sources) {
+		return
+	}
+	state.showWikiDetail(view.sources[index])
+}
+
+// openWikiBodyLink follows a link written inside a page's prose. A missing
+// target was left in the list so the reader can see what broke, but it is not
+// pressable; only a link with a page path or a web address gets here.
+func (state *State) openWikiBodyLink(index int) {
+	view := &state.wiki
+	if index < 0 || index >= len(view.bodyLinks) {
+		return
+	}
+	link := view.bodyLinks[index]
+	if link.External {
+		target, err := wikiExternalURL(link.Ref)
+		if err != nil {
+			state.setWikiStatus(err.Error(), wikiToneDanger)
+			return
+		}
+		if state.options.OpenURL == nil {
+			state.setWikiStatus(state.wikiText("No browser opener is configured.", "没有配置浏览器打开方式。"), wikiToneDanger)
+			return
+		}
+		if err := state.options.OpenURL(target); err != nil {
+			state.setWikiStatus(err.Error(), wikiToneDanger)
+		}
+		return
+	}
+	if link.Path == "" || view.bundle == nil {
+		return
+	}
+	page, err := view.bundle.Read(link.Path)
+	if err != nil {
+		state.setWikiStatus(err.Error(), wikiToneDanger)
+		return
+	}
+	state.showWikiDetail(page)
+}
+
+// toggleWikiStar writes the reader's own "important" mark back to the page.
+// The mark lives in frontmatter so it survives a restart and shows up in the
+// index; it is not part of the review score.
+func (state *State) toggleWikiStar() {
+	view := &state.wiki
+	if view.bundle == nil || view.detail.Path == "" {
+		return
+	}
+	starred := !view.detail.Starred
+	page, err := view.bundle.SetStarred(view.detail.Path, starred)
+	if err != nil {
+		state.setWikiStatus(err.Error(), wikiToneDanger)
+		return
+	}
+	state.reloadWiki()
+	state.showWikiDetail(page)
+	if starred {
+		state.setWikiStatus(state.wikiText("Marked as important.", "已标为重点。"), wikiToneInfo)
+	} else {
+		state.setWikiStatus(state.wikiText("Important mark removed.", "已取消重点。"), wikiToneInfo)
+	}
+}
+
+// wikiExternalURL accepts only a web address from a page's prose. A wiki body
+// is a file a person can edit, and handing an arbitrary scheme to the system
+// shell could start a local program; the default browser is the one place an
+// outside link belongs.
+func wikiExternalURL(raw string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("wiki: external link is not valid: %w", err)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return "", errors.New("wiki: only http and https links can be opened")
+	}
+	if parsed.Host == "" {
+		return "", errors.New("wiki: external link has no host")
+	}
+	return parsed.String(), nil
 }
 
 // recentPages returns the written pages that changed last, newest first.
@@ -310,11 +470,11 @@ func (state *State) openWikiRecent(index int) {
 func (state *State) isWikiHit(id gfx.ID) bool {
 	switch id {
 	case hitWikiIngest, hitWikiReindex, hitWikiCheck, hitWikiRefresh, hitWikiPull,
-		hitWikiQuery, hitWikiHome, hitWikiVoiceSetup, hitWikiRound, hitWikiDrafts:
+		hitWikiQuery, hitWikiHome, hitWikiVoiceSetup, hitWikiRound, hitWikiDrafts, hitWikiDraftFile, hitWikiStar:
 		return true
 	}
 	scope := id.Scope()
-	return scope == hitWikiPage || scope == hitWikiRecent || scope == hitWikiDraft
+	return scope == hitWikiPage || scope == hitWikiRecent || scope == hitWikiDraft || scope == hitWikiSource || scope == hitWikiBodyLink
 }
 
 // clickWiki opens the page or runs one of its controls.
@@ -344,10 +504,18 @@ func (state *State) clickWiki(id gfx.ID) {
 		state.startWikiRound()
 	case id == hitWikiDrafts:
 		state.openWikiDrafts()
+	case id == hitWikiStar:
+		state.toggleWikiStar()
+	case id == hitWikiDraftFile:
+		state.revealWikiDraft()
 	case id.Scope() == hitWikiRecent:
 		state.openWikiRecent(item(id))
 	case id.Scope() == hitWikiDraft:
 		state.openWikiDraft(item(id))
+	case id.Scope() == hitWikiSource:
+		state.openWikiSource(item(id))
+	case id.Scope() == hitWikiBodyLink:
+		state.openWikiBodyLink(item(id))
 	case id.Scope() == hitWikiPage:
 		state.openWikiPage(item(id))
 	}
@@ -470,6 +638,16 @@ func (state *State) reindexWiki() {
 		state.setWikiStatus(err.Error(), wikiToneDanger)
 		return
 	}
+	// Rebuilding the index used to leave the reader with a status line and no
+	// way to read what was rebuilt. Open the derived page in the reading pane;
+	// Esc or Home still returns to the question.
+	if page, err := view.bundle.Read(wiki.FileIndex); err == nil {
+		view.view = wikiViewResults
+		view.hits = nil
+		view.searched = false
+		view.rows = []wiki.Page{page}
+		state.showWikiDetail(page)
+	}
 	state.setWikiStatus(state.wikiText("Index rebuilt.", "索引已重建。"), wikiToneSuccess)
 }
 
@@ -536,7 +714,7 @@ func wikiBodyBlocks(body string) []wikiBlock {
 			continue
 		}
 		if text := wikiReadableBody(chunk); text != "" {
-			blocks = append(blocks, wikiBlock{Text: text})
+			blocks = append(blocks, wikiBlock{Text: text, Runs: wikiParagraphRuns(chunk)})
 		}
 	}
 	return blocks
@@ -625,6 +803,11 @@ func (state *State) declareWikiDetail(c ui.C) {
 				}
 				ui.Text(c, page.Title).FontSize(metrics.FontSizeL).Weight(gfx.WeightMedium).
 					Color(pal.text).Ellipsis().Grow(1)
+				starIcon, starLabel := iconStar, state.wikiText("Mark important", "标为重点")
+				if page.Starred {
+					starIcon, starLabel = iconStarSolid, state.wikiText("Remove important mark", "取消重点")
+				}
+				state.declareIconButton(c, hitWikiStar, starIcon, starLabel, page.Starred, iconButtonQuiet).Size(24, 24)
 				state.declareWikiConfidence(c, page.Confidence)
 			})
 			if facts := state.wikiFacts(page); facts != "" {
@@ -654,12 +837,216 @@ func (state *State) declareWikiDetail(c ui.C) {
 						}
 						continue
 					}
+					if block.HasLink() {
+						state.declareWikiLinkedParagraph(c, block, metrics.FontSizeS, 21)
+						continue
+					}
 					ui.Wrap(c, block.Text).FontSize(metrics.FontSizeS).Color(pal.text).LineHeight(21)
 				}
 			})
 		}
 		if len(view.issues) > 0 {
 			state.declareWikiIssues(c, page.Path)
+		}
+		if len(view.sources) > 0 || len(view.sourceMissing) > 0 {
+			state.declareWikiSources(c)
+		}
+		if view.view == wikiViewDrafts {
+			state.declareWikiDraftProblems(c)
+		}
+	})
+}
+
+// HasLink reports whether the block carries a link that needs inline layout.
+func (block wikiBlock) HasLink() bool {
+	for _, run := range block.Runs {
+		if run.Ref != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// declareWikiLinkedParagraph draws a paragraph whose links have targets. The
+// plain case stays one wrapped text; this path cuts the paragraph into tokens
+// and packs them in Flow lines, so each link label is its own pressable box
+// without losing the surrounding prose. Tokens are words in Latin text and
+// single characters in Han text, which is how Flow can wrap at all.
+func (state *State) declareWikiLinkedParagraph(c ui.C, block wikiBlock, fontSize float32, lineHeight float32) {
+	pal := state.pal
+	for _, line := range wikiRunLines(block.Runs) {
+		if len(line) == 0 {
+			continue
+		}
+		ui.Flow(c).FillWidth().Gap(0).LineGap(0).Children(func() {
+			for _, token := range wikiTokenize(line) {
+				label := token.Text
+				text := ui.Text(c, label).FontSize(fontSize).LineHeight(lineHeight)
+				if token.Link < 0 || token.Link >= len(state.wiki.bodyLinks) {
+					text.Color(pal.text)
+					continue
+				}
+				link := state.wiki.bodyLinks[token.Link]
+				switch {
+				case link.External:
+					label := strings.TrimSpace(label)
+					if label == "" {
+						label = link.Ref
+					}
+					text.Link().Color(pal.info).Hit(hitWikiBodyLink.At(token.Link), label).Tooltip(state.wikiText(
+						"Open this web address in the default browser.",
+						"在默认浏览器中打开这个网址。"))
+				case link.Missing:
+					label := strings.TrimSpace(label)
+					if label == "" {
+						label = link.Ref
+					}
+					text.Color(pal.warning).Hit(hitWikiBodyLink.At(token.Link), label).Tooltip(state.wikiText(
+						"This link points at no page in the library.",
+						"这个链接指向的页面不在知识库里。"))
+				case link.Path != "":
+					label := strings.TrimSpace(label)
+					if label == "" {
+						label = link.Ref
+					}
+					text.Link().Color(pal.accent).Hit(hitWikiBodyLink.At(token.Link), label)
+				default:
+					text.Color(pal.text)
+				}
+			}
+		})
+	}
+}
+
+// wikiRunLines cuts runs at their newlines. A page body's line breaks are
+// visible structure (lists and quoted lines), so each line is its own Flow.
+func wikiRunLines(runs []wikiBlockRun) [][]wikiBlockRun {
+	lines := [][]wikiBlockRun{{}}
+	for _, run := range runs {
+		parts := strings.Split(run.Text, "\n")
+		for i, part := range parts {
+			if i > 0 {
+				lines = append(lines, nil)
+			}
+			if part == "" {
+				continue
+			}
+			partRun := run
+			partRun.Text = part
+			lines[len(lines)-1] = append(lines[len(lines)-1], partRun)
+		}
+	}
+	return lines
+}
+
+// wikiTokenize cuts one line into Flow tokens. Whitespace stays attached to
+// the token before it, and a closing mark stays with the character before it,
+// so a line does not open with a comma or an orphaned space. Han characters
+// are tokens of one because the Flow itself has no line-breaking rules for
+// them; Latin words stay whole.
+func wikiTokenize(runs []wikiBlockRun) []wikiBlockRun {
+	var tokens []wikiBlockRun
+	var word strings.Builder
+	wordLink := -1
+	flushWord := func() {
+		if word.Len() == 0 {
+			return
+		}
+		text := word.String()
+		word.Reset()
+		tokens = append(tokens, wikiBlockRun{Text: text, Link: wordLink})
+		wordLink = -1
+	}
+	for _, run := range runs {
+		wordLink = run.Link
+		for _, r := range run.Text {
+			switch {
+			case unicode.IsSpace(r):
+				if word.Len() > 0 {
+					word.WriteRune(' ')
+					flushWord()
+				} else if len(tokens) > 0 {
+					tokens[len(tokens)-1].Text += " "
+				}
+			case unicode.Is(unicode.Han, r):
+				flushWord()
+				tokens = append(tokens, wikiBlockRun{Text: string(r), Link: run.Link})
+			case unicode.IsPunct(r) || unicode.IsSymbol(r):
+				if word.Len() > 0 {
+					word.WriteRune(r)
+				} else if len(tokens) > 0 {
+					tokens[len(tokens)-1].Text += string(r)
+				} else {
+					tokens = append(tokens, wikiBlockRun{Text: string(r), Link: run.Link})
+				}
+			default:
+				word.WriteRune(r)
+			}
+		}
+		flushWord()
+	}
+	return tokens
+}
+
+// declareWikiDraftProblems lists the structural gates the open draft fails.
+// A score alone does not tell a reader whether the page is close to the bar or
+// missing a section; the standard already knows, so the draft view says it here
+// rather than making the reader infer it from a number.
+func (state *State) declareWikiDraftProblems(c ui.C) {
+	view := &state.wiki
+	if view.bundle == nil || view.detail.Path == "" {
+		return
+	}
+	problems := view.bundle.CheckDraft(view.detail)
+	ui.Column(c).FillWidth().MaxWidth(wikiReadWidth).PadSides(22, 22, 8, 22).Gap(3).Children(func() {
+		if len(problems) == 0 {
+			ui.Text(c, state.wikiText("Structure passes; waiting for review.", "结构门槛已过，等评审结论。")).
+				FontSize(state.theme.Metrics.FontSizeS).Color(state.pal.muted)
+			return
+		}
+		ui.Text(c, fmt.Sprintf(state.wikiText("Held by %d structural gates", "%d 道结构门槛未过"), len(problems))).
+			FontSize(state.theme.Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.warning)
+		for _, problem := range problems {
+			ui.Wrap(c, problem.Rule+" · "+problem.Detail).
+				FontSize(state.theme.Metrics.FontSizeS).Color(state.pal.muted).
+				LineHeight(18).MaxWidth(wikiReadWidth)
+		}
+	})
+}
+
+// declareWikiSources is the reader's half of the citation contract. The body
+// keeps the labels the writer put beside a claim; this list keeps the targets
+// those labels point at, so the claim can be followed to the material without
+// leaving the library. A source that no longer resolves is shown too: a missing
+// citation is more useful than a silently shortened one.
+func (state *State) declareWikiSources(c ui.C) {
+	view := &state.wiki
+	metrics := state.theme.Metrics
+	pal := state.pal
+	if len(view.sources) == 0 && len(view.sourceMissing) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().MaxWidth(wikiReadWidth).PadSides(22, 22, 4, 22).Gap(4).Children(func() {
+		ui.Text(c, fmt.Sprintf(state.wikiText("Sources · %d", "引用来源 · %d"), len(view.sources)+len(view.sourceMissing))).
+			FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted)
+		for index, source := range view.sources {
+			title := source.Title
+			if title == "" {
+				title = source.Slug()
+			}
+			ui.Row(c).Height(28).FillWidth().Gap(8).Items(ui.Center).
+				Hit(hitWikiSource.At(index), title).Children(func() {
+				ui.Text(c, title).FontSize(metrics.FontSizeS).Color(pal.text).Grow(1).Ellipsis()
+				ui.Text(c, wikiKindLabel(source.Kind)).FontSize(10).Color(pal.muted).Shrink(0)
+				ui.Text(c, state.wikiText("Open", "打开")).FontSize(10).Color(pal.info).Shrink(0)
+			})
+			state.declareWikiRowDivider(c, false, 0, 0)
+		}
+		for _, ref := range view.sourceMissing {
+			ui.Row(c).Height(28).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, state.wikiText("Missing source", "来源缺失")).FontSize(10).Color(pal.danger).Shrink(0)
+				ui.Text(c, ref).FontSize(metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+			})
 		}
 	})
 }
@@ -763,17 +1150,78 @@ func (state *State) wikiFacts(page wiki.Page) string {
 	if len(page.Tags) > 0 {
 		parts = append(parts, strings.Join(page.Tags, ", "))
 	}
+	if len(page.Sources) > 0 {
+		parts = append(parts, fmt.Sprintf(state.wikiText("%d sources", "%d 篇来源"), len(page.Sources)))
+	}
 	return strings.Join(parts, " · ")
 }
 
 // imageLine matches a Markdown image, which a text preview cannot show.
 var (
 	imageLine        = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
-	inlineLink       = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	inlineLink       = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 	headingMark      = regexp.MustCompile(`(?m)^#{1,6}[ \t]+`)
 	blockquoteMark   = regexp.MustCompile(`(?m)^>[ \t]?`)
 	emphasisMarkdown = strings.NewReplacer("**", "", "__", "", "`", "")
 )
+
+// wikiParagraphRuns splits a paragraph at its internal links. A paragraph
+// without a link has no runs and is still drawn as one wrapped text, which
+// keeps the common case's typography. A paragraph with a link keeps the label
+// in place and remembers where it points, so pressing the label can open the
+// page it cites.
+func wikiParagraphRuns(chunk string) []wikiBlockRun {
+	chunk = imageLine.ReplaceAllString(chunk, "")
+	matches := inlineLink.FindAllStringSubmatchIndex(chunk, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	runs := make([]wikiBlockRun, 0, len(matches)*3)
+	last := 0
+	for _, match := range matches {
+		if match[0] > last {
+			runs = appendWikiRun(runs, wikiCleanInline(chunk[last:match[0]]), "")
+		}
+		label := strings.TrimSpace(wikiCleanInline(chunk[match[2]:match[3]]))
+		target := strings.TrimSpace(chunk[match[4]:match[5]])
+		if label == "" {
+			label = target
+		}
+		if label != "" {
+			runs = appendWikiRun(runs, label, target)
+		}
+		last = match[1]
+	}
+	if last < len(chunk) {
+		runs = appendWikiRun(runs, wikiCleanInline(chunk[last:]), "")
+	}
+	return runs
+}
+
+// appendWikiRun adds one run unless it is empty. Ref is only set for the label
+// of a link; the plain text around it stays plain.
+func appendWikiRun(runs []wikiBlockRun, text, ref string) []wikiBlockRun {
+	if text == "" {
+		return runs
+	}
+	return append(runs, wikiBlockRun{Text: text, Ref: ref, Link: -1})
+}
+
+// wikiCleanInline removes the marks that are instructions to a renderer without
+// touching the spaces between words. A paragraph is split at links before this
+// runs, so a trailing space before a label must survive.
+func wikiCleanInline(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = headingMark.ReplaceAllString(text, "")
+	text = blockquoteMark.ReplaceAllString(text, "")
+	text = emphasisMarkdown.Replace(text)
+	text = strings.ReplaceAll(text, "\n- ", "\n· ")
+	text = strings.ReplaceAll(text, "\n* ", "\n· ")
+	if strings.HasPrefix(text, "- ") || strings.HasPrefix(text, "* ") {
+		text = "· " + text[2:]
+	}
+	return text
+}
 
 // wikiReadableBody turns a page body into the plain text the preview shows. The
 // preview is text, not rendered Markdown, so the marks that only exist to tell a
@@ -783,15 +1231,7 @@ var (
 func wikiReadableBody(body string) string {
 	body = imageLine.ReplaceAllString(body, "")
 	body = inlineLink.ReplaceAllString(body, "$1")
-	body = headingMark.ReplaceAllString(body, "")
-	body = blockquoteMark.ReplaceAllString(body, "")
-	body = emphasisMarkdown.Replace(body)
-	body = strings.ReplaceAll(body, "\n- ", "\n· ")
-	body = strings.ReplaceAll(body, "\n* ", "\n· ")
-	if strings.HasPrefix(body, "- ") || strings.HasPrefix(body, "* ") {
-		body = "· " + body[2:]
-	}
-	body = strings.ReplaceAll(body, "\r\n", "\n")
+	body = wikiCleanInline(body)
 	for strings.Contains(body, "\n\n\n") {
 		body = strings.ReplaceAll(body, "\n\n\n", "\n\n")
 	}
@@ -811,6 +1251,8 @@ func wikiKindLabel(kind wiki.Kind) string {
 		return "断言"
 	case wiki.KindPerson:
 		return "人物"
+	case wiki.Kind("Index"):
+		return "索引"
 	}
 	return string(kind)
 }

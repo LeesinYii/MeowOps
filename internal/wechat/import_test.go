@@ -9,6 +9,19 @@ import (
 	"testing"
 )
 
+func TestResolveExportPathRejectsEscape(t *testing.T) {
+	root := t.TempDir()
+	wav := filepath.Join(root, "wav")
+	for _, raw := range []string{"../secret.txt", filepath.Join(root, "..", "secret.txt"), `C:\Windows\win.ini`} {
+		if _, ok := resolveExportPath(wav, wav, raw); ok {
+			t.Fatalf("%q escaped the export root", raw)
+		}
+	}
+	if got, ok := resolveExportPath(wav, wav, "clip.wav"); !ok || got != filepath.Join(wav, "clip.wav") {
+		t.Fatalf("inside path = %q, %v", got, ok)
+	}
+}
+
 func TestImportExportDirectory(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "wechat-articles.json"), `[

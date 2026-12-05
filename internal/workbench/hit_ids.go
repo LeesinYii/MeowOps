@@ -75,6 +75,7 @@ var (
 	hitWeChatSync         = tree.ID(wechatHits, "sync")
 	hitWeChatChooseSource = tree.ID(wechatHits, "choose-source")
 	hitWeChatSelfAccount  = tree.ID(wechatHits, "self-account")
+	hitWeChatSettings     = tree.ID(wechatHits, "settings")
 	hitWeChatExport       = tree.ID(wechatHits, "export")
 	hitWeChatRefresh      = tree.ID(wechatHits, "refresh")
 	hitWeChatOpenArticle  = tree.ID(wechatHits, "open-article")
@@ -214,6 +215,17 @@ var (
 	hitWikiPull    = tree.ID(wikiHits, "pull")
 	hitWikiKind    = tree.Sub(wikiHits, tree.Name("kind"))
 	hitWikiPage    = tree.Sub(wikiHits, tree.Name("page"))
+	// hitWikiStar is the reader's own mark on the open page. It is a note to
+	// oneself, not a review verdict: the maintenance score stays separate.
+	hitWikiStar = tree.ID(wikiHits, "star")
+	// hitWikiSource is a cited source row under a page. It opens the source in
+	// the same reading pane as the concept, so a reader can follow a claim back
+	// to its material without leaving the library.
+	hitWikiSource = tree.Sub(wikiHits, tree.Name("source"))
+	// hitWikiBodyLink is a link label written inside a page's prose. It opens
+	// the page the label cites, so a cross-reference is not reduced to plain
+	// text by the preview.
+	hitWikiBodyLink = tree.Sub(wikiHits, tree.Name("body-link"))
 	// The landing page's own controls: the query box the window opens focused,
 	// the way back from the results, and the short recent list.
 	hitWikiQuery = tree.ID(wikiHits, "query")
@@ -232,4 +244,7 @@ var (
 	// read one is the list that knows it is a draft.
 	hitWikiDrafts = tree.ID(wikiHits, "drafts")
 	hitWikiDraft  = tree.Sub(wikiHits, tree.Name("draft"))
+	// hitWikiDraftFile opens the draft's file location so a reader can edit the
+	// candidate in the editor they already use.
+	hitWikiDraftFile = tree.ID(wikiHits, "draft-file")
 )

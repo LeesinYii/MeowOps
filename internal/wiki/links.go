@@ -3,6 +3,7 @@ package wiki
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -78,10 +79,7 @@ func (bundle *Bundle) checkLinks() (LinkReport, error) {
 // pure function of what it was given.
 func CheckLinksIn(pages []Page, exists func(string) bool) LinkReport {
 	report := LinkReport{Pages: len(pages)}
-	bySlug := make(map[string]string, len(pages))
-	for _, page := range pages {
-		bySlug[page.Slug()] = page.Path
-	}
+	byRef := pageRefIndex(pages)
 	linked := make(map[string]bool, len(pages))
 	for _, page := range pages {
 		lines := strings.Split(page.Body, "\n")
@@ -115,7 +113,7 @@ func CheckLinksIn(pages []Page, exists func(string) bool) LinkReport {
 			}
 		}
 		for _, ref := range page.Sources {
-			at, ok := bySlug[ref]
+			at, ok := lookupRef(byRef, sourceRefCandidates(ref))
 			if !ok {
 				report.Issues = append(report.Issues, LinkIssue{
 					Page: page.Path, Target: ref, Problem: "missing-source",
@@ -143,6 +141,81 @@ func CheckLinksIn(pages []Page, exists func(string) bool) LinkReport {
 	})
 	sort.Strings(report.Orphans)
 	return report
+}
+
+// pageRefIndex maps every name a page can be cited by to its path. A slug is
+// kept as one of those names because the standard writes sources as slugs; the
+// full path and its extensionless form are kept because the writer prompt names
+// paths. A name that points at two pages is recorded as empty rather than
+// silently choosing one: a citation to an ambiguous name is not a citation.
+func pageRefIndex(pages []Page) map[string]string {
+	index := make(map[string]string, len(pages))
+	for _, page := range pages {
+		for _, key := range pageRefKeys(page) {
+			if key == "" {
+				continue
+			}
+			if existing, ok := index[key]; ok && existing != page.Path {
+				index[key] = ""
+				continue
+			}
+			index[key] = page.Path
+		}
+	}
+	return index
+}
+
+func pageRefKeys(page Page) []string {
+	p := path.Clean(strings.TrimPrefix(filepath.ToSlash(page.Path), "/"))
+	noExt := strings.TrimSuffix(p, path.Ext(p))
+	keys := []string{p, noExt, page.Slug()}
+	if strings.Contains(p, "/") {
+		keys = append(keys, "/"+p, "/"+noExt)
+	}
+	return keys
+}
+
+// sourceRefCandidates are the forms a `sources:` value may take. The writer
+// prompt uses a path and the standard uses a slug; both must resolve to the same
+// page, or a page that follows either instruction gets a false missing-source.
+func sourceRefCandidates(ref string) []string {
+	ref = filepath.ToSlash(strings.TrimSpace(ref))
+	ref = strings.TrimPrefix(ref, "/")
+	ref = strings.TrimSuffix(ref, ".md")
+	if ref == "" {
+		return nil
+	}
+	candidates := []string{ref, ref + ".md"}
+	if !strings.Contains(ref, "/") {
+		candidates = append(candidates, DirSources+"/"+ref, DirSources+"/"+ref+".md")
+	}
+	return candidates
+}
+
+func lookupRef(index map[string]string, candidates []string) (string, bool) {
+	for _, candidate := range candidates {
+		if target := index[candidate]; target != "" {
+			return target, true
+		}
+	}
+	return "", false
+}
+
+// PageByRef reads the page a source reference names. It accepts the same
+// path/slug forms as CheckLinksIn, so the reader and the link checker cannot
+// disagree about whether a cited page exists.
+func (bundle *Bundle) PageByRef(ref string) (Page, error) {
+	bundle.mu.RLock()
+	defer bundle.mu.RUnlock()
+	pages, err := bundle.pagesLocked()
+	if err != nil {
+		return Page{}, err
+	}
+	target, ok := lookupRef(pageRefIndex(pages), sourceRefCandidates(ref))
+	if !ok {
+		return Page{}, fmt.Errorf("wiki: no page for source %q", ref)
+	}
+	return bundle.read(target)
 }
 
 // resolveLink turns a link as written into a bundle-relative path. It reports

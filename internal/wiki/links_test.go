@@ -86,6 +86,21 @@ func TestCheckLinksReportsACitedSourceTheBundleLacks(t *testing.T) {
 	}
 }
 
+func TestCheckLinksAcceptsASourceWrittenAsAPath(t *testing.T) {
+	bundle := newTestBundle(t)
+	writeFile(t, bundle, DirSources+"/wx-20260101-abcdef.md",
+		"---\ntype: Source\ntitle: 一篇素材\n---\n\n原文。\n")
+	writeFile(t, bundle, DirConcepts+"/a.md",
+		"---\ntype: Concept\ntitle: A\nsources: [sources/wx-20260101-abcdef.md]\n---\n\n正文\n")
+	report, err := bundle.CheckLinks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Issues) != 0 {
+		t.Fatalf("a path-shaped source was rejected: %v", report.Issues)
+	}
+}
+
 func TestCheckLinksListensForAConceptNothingLinksTo(t *testing.T) {
 	bundle := newTestBundle(t)
 	writeFile(t, bundle, DirConcepts+"/lonely.md", "---\ntype: Concept\ntitle: 孤页\n---\n\n正文\n")
