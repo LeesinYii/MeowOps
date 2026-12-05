@@ -547,7 +547,8 @@ func iconMotionFor(icon uint8) (iconMotion, bool) {
 		return iconMotionBlink, true
 	case iconPlug:
 		return iconMotionPlug, true
-	case iconColumns2, iconSnippets, iconNotebook, iconInfo, iconBug, iconFileClock, iconLocalProxy:
+	case iconColumns2, iconSnippets, iconNotebook, iconInfo, iconBug, iconFileClock, iconLocalProxy,
+		iconDirectoryTree, iconSparkles, iconWrench, iconMenuVertical, iconMenuHorizontal:
 		return iconMotionSquash, true
 	}
 	return iconMotion{}, false
@@ -591,7 +592,8 @@ func playsIconMotion(id gfx.ID) bool {
 	}
 	switch id {
 	case hitHosts, hitWorkspaces, hitDashboard, hitSessionLogs, hitKeychain, hitProxies, hitPortForwarding,
-		hitKnownHosts, hitSnippets, hitNotes, hitSettings:
+		hitKnownHosts, hitSnippets, hitNotes, hitSettings, hitKnowledge, hitBookmarks, hitWiki,
+		hitNewFeatures, hitSystemTools, hitSidebarLayout:
 		return true
 	}
 	return false

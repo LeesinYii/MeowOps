@@ -476,6 +476,10 @@ const (
 	// page so existing section values keep their meaning, and it is in every
 	// build: the bundle is plain files and needs no assistant to exist.
 	sectionWiki
+	// sectionBookmarks is the saved-link library. It sits beside the knowledge
+	// base: both hold material the reader keeps, and neither depends on a
+	// server or an assistant.
+	sectionBookmarks
 )
 
 // State owns the complete interactive state of the window.
@@ -494,6 +498,7 @@ type State struct {
 	systemTools        systemToolsState
 	wechat             wechatState
 	wiki               wikiPageState
+	bookmarks          bookmarksPageState
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -1389,6 +1394,10 @@ func (state *State) Close() {
 	state.closeRemoteToolsWindows()
 	state.closeFileWindows()
 	state.closeSFTPWindows()
+	if state.bookmarks.store != nil {
+		state.bookmarks.store.Close()
+		state.bookmarks.store = nil
+	}
 	if state.update.install.cancel != nil {
 		state.update.install.cancel()
 		state.update.install.cancel = nil
@@ -2412,6 +2421,16 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		if group, ok := sidebarGroupAt(item(id)); ok && group.container {
 			state.toggleNavGroup(group.id)
 		}
+	case id == hitKnowledge:
+		// The group's first page is the knowledge base: opening the group opens
+		// it. On the horizontal bar its button opens the drop-down instead.
+		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
+			state.toggleSidebarMenu(hitKnowledge)
+			break
+		}
+		state.setNavGroupCollapsed(hitKnowledge, false)
+		state.clickWiki(hitWiki)
+		state.save()
 	case id == hitServerManagement:
 		// The group's first page is the Hosts page: opening the group opens it.
 		// On the horizontal bar the button opens the group's drop-down instead.
@@ -2439,6 +2458,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.save()
 	case id == hitWiki || state.isWikiHit(id):
 		state.clickWiki(id)
+		state.save()
+	case id == hitBookmarks || state.isBookmarksHit(id):
+		state.clickBookmarks(id)
 		state.save()
 	case id == hitSidebarLayout:
 		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
@@ -3624,6 +3646,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result := state.notesKey(event); result.Handled {
+		return result
+	}
+	if result, handled := state.bookmarksKey(event); handled {
 		return result
 	}
 	if result, handled := state.wikiSearchKey(event); handled {

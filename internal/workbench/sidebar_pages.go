@@ -34,6 +34,8 @@ const (
 	// navPageWiki is the knowledge base page. It is appended last for the same
 	// reason as the pages above: the saved page keys stay stable.
 	navPageWiki
+	// navPageBookmarks is the saved-link library beside the knowledge base.
+	navPageBookmarks
 	navPageCount
 )
 
@@ -88,6 +90,8 @@ func (page navPage) key() string {
 		return "wechat"
 	case navPageWiki:
 		return "wiki"
+	case navPageBookmarks:
+		return "bookmarks"
 	}
 	return ""
 }
@@ -157,6 +161,7 @@ var sidebarPages = [...]sidebarPage{
 	{navPageSystemTools, hitSystemTools, iconWrench, sectionSystemTools},
 	{navPageWechat, hitWeChat, iconWeChat, sectionWechat},
 	{navPageWiki, hitWiki, iconDirectoryTree, sectionWiki},
+	{navPageBookmarks, hitBookmarks, iconLink, sectionBookmarks},
 }
 
 // navPageRow is the row a page index names.
@@ -282,6 +287,8 @@ func (state *State) navPageLabel(page navPage) string {
 		return state.weChatPageLabel()
 	case navPageWiki:
 		return state.wikiText("Knowledge base", "知识库")
+	case navPageBookmarks:
+		return state.bookmarksText("Bookmarks", "收藏")
 	}
 	return ""
 }
@@ -398,8 +405,9 @@ var serverGroupPages = [...]navPage{
 var sidebarGroups = [...]sidebarGroup{
 	// The knowledge base comes first: it is the page the window opens on, and a
 	// menu whose first row is not the landing page makes the reader hunt for
-	// where they already are.
-	{id: hitWiki, icon: iconDirectoryTree, key: "wiki", page: navPageWiki},
+	// where they already are. It holds the Wiki and the saved-link library,
+	// because both are material the reader keeps rather than a server to reach.
+	{id: hitKnowledge, icon: iconDirectoryTree, key: "wiki", container: true, pages: []navPage{navPageWiki, navPageBookmarks}},
 	// The hosts page keeps its own row rather than a place inside 服务器管理: a
 	// reader who opens this window to reach a server must not have to open a
 	// group the settings may have closed.
@@ -420,6 +428,9 @@ var _ = [navVisibleSlots]struct{}{}[navVisibleSlots-len(sidebarGroups)]
 // navGroupLabel is a first-level menu's name.
 func (state *State) navGroupLabel(group *sidebarGroup) string {
 	if group.container {
+		if group.key == "wiki" {
+			return state.navPageLabel(navPageWiki)
+		}
 		return state.messages.NavServerGroup
 	}
 	return state.navPageLabel(group.page)

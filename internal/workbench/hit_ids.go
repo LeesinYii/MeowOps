@@ -207,6 +207,10 @@ var (
 var wikiHits = tree.Feature("wiki")
 var hitWiki = tree.ID(shellHits, "wiki")
 
+// hitKnowledge is the first-level menu that holds the knowledge base and the
+// bookmark library. The pages keep their own identities under it.
+var hitKnowledge = tree.ID(shellHits, "knowledge")
+
 var (
 	hitWikiIngest  = tree.ID(wikiHits, "ingest")
 	hitWikiReindex = tree.ID(wikiHits, "reindex")
@@ -247,4 +251,37 @@ var (
 	// hitWikiDraftFile opens the draft's file location so a reader can edit the
 	// candidate in the editor they already use.
 	hitWikiDraftFile = tree.ID(wikiHits, "draft-file")
+)
+
+// The bookmark library: the page's toolbar, its filters and the rows of the
+// three columns. Rows are scopes, so a row identity carries its index.
+var bookmarksHits = tree.Feature("bookmarks")
+var hitBookmarks = tree.ID(shellHits, "bookmarks")
+
+var (
+	hitBookmarkSearch     = tree.ID(bookmarksHits, "search")
+	hitBookmarkImport     = tree.ID(bookmarksHits, "import")
+	hitBookmarkCapture    = tree.ID(bookmarksHits, "capture")
+	hitBookmarkURL        = tree.ID(bookmarksHits, "url")
+	hitBookmarkTitle      = tree.ID(bookmarksHits, "title")
+	hitBookmarkSave       = tree.ID(bookmarksHits, "save")
+	hitBookmarkOpen       = tree.ID(bookmarksHits, "open")
+	hitBookmarkStar       = tree.ID(bookmarksHits, "star")
+	hitBookmarkDelete     = tree.ID(bookmarksHits, "delete")
+	hitBookmarkReadUnread = tree.ID(bookmarksHits, "read-unread")
+	hitBookmarkReadDoing  = tree.ID(bookmarksHits, "read-reading")
+	hitBookmarkReadDone   = tree.ID(bookmarksHits, "read-read")
+	hitBookmarkViewCards  = tree.ID(bookmarksHits, "view-cards")
+	hitBookmarkViewList   = tree.ID(bookmarksHits, "view-list")
+	hitBookmarkAll        = tree.ID(bookmarksHits, "filter-all")
+	hitBookmarkStarred    = tree.ID(bookmarksHits, "filter-starred")
+	hitBookmarkUnread     = tree.ID(bookmarksHits, "filter-unread")
+	hitBookmarkRefresh    = tree.ID(bookmarksHits, "refresh")
+	hitBookmarkMore       = tree.ID(bookmarksHits, "more")
+
+	hitBookmarkCategory = tree.Sub(bookmarksHits, tree.Name("category"))
+	hitBookmarkTag      = tree.Sub(bookmarksHits, tree.Name("tag"))
+	hitBookmarkCard     = tree.Sub(bookmarksHits, tree.Name("card"))
+	hitBookmarkListRow  = tree.Sub(bookmarksHits, tree.Name("row"))
+	hitBookmarkColor    = tree.Sub(bookmarksHits, tree.Name("color"))
 )

@@ -73,7 +73,7 @@ func (state *State) declareNavigationGroupHeader(c ui.C, group *sidebarGroup, in
 	label := state.navGroupLabel(group)
 	ui.Row(c).Height(36).MarginSides(0, 9, 4, 9).PadSides(0, 6, 0, 9).Gap(8).Items(ui.Center).Radius(radius.control).Background(fill).
 		HitWith(group.id, label, gfx.HitOptions{Role: gfx.RoleMenuItem, Selected: active}).Children(func() {
-		ui.Icon(c, lucideIcons[group.icon]).Color(pal.text)
+		ui.Icon(c, lucideIcons[group.icon]).IconTransform(state.iconMotion(c.Canvas(), group.id, group.icon)).Color(pal.text)
 		ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.text).Ellipsis()
 		ui.Spacer(c)
 		ui.Slot(c).Size(16, 16).HitWith(collapse, hint, gfx.HitOptions{Role: gfx.RoleButton}).Children(func() {
