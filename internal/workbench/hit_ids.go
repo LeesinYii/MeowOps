@@ -253,6 +253,37 @@ var (
 	hitWikiDraftFile = tree.ID(wikiHits, "draft-file")
 )
 
+// The account manager: its lock and setup cards, the library rows, and the
+// detail rail's password controls. Rows are a scope, so a row carries its index
+// into the visible (search-filtered) list.
+var accountsHits = tree.Feature("accounts")
+var hitAccounts = tree.ID(shellHits, "accounts")
+
+var (
+	hitAccountUnlock     = tree.ID(accountsHits, "unlock")
+	hitAccountCreate     = tree.ID(accountsHits, "create")
+	hitAccountLock       = tree.ID(accountsHits, "lock")
+	hitAccountAdd        = tree.ID(accountsHits, "add")
+	hitAccountEdit       = tree.ID(accountsHits, "edit")
+	hitAccountSave       = tree.ID(accountsHits, "save")
+	hitAccountCancel     = tree.ID(accountsHits, "cancel")
+	hitAccountDelete     = tree.ID(accountsHits, "delete")
+	hitAccountReveal     = tree.ID(accountsHits, "reveal")
+	hitAccountCopyUser   = tree.ID(accountsHits, "copy-user")
+	hitAccountCopyPass   = tree.ID(accountsHits, "copy-pass")
+	hitAccountOpenSite   = tree.ID(accountsHits, "open-site")
+	hitAccountSearch     = tree.ID(accountsHits, "search")
+	hitAccountMaster     = tree.ID(accountsHits, "master")
+	hitAccountConfirm    = tree.ID(accountsHits, "confirm")
+	hitAccountEditTitle  = tree.ID(accountsHits, "edit-title")
+	hitAccountEditUser   = tree.ID(accountsHits, "edit-user")
+	hitAccountEditSecret = tree.ID(accountsHits, "edit-secret")
+	hitAccountEditURL    = tree.ID(accountsHits, "edit-url")
+	hitAccountEditNotes  = tree.ID(accountsHits, "edit-notes")
+
+	hitAccountRow = tree.Sub(accountsHits, tree.Name("row"))
+)
+
 // The bookmark library: the page's toolbar, its filters and the rows of the
 // three columns. Rows are scopes, so a row identity carries its index.
 var bookmarksHits = tree.Feature("bookmarks")

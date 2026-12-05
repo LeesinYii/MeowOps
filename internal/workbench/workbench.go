@@ -480,6 +480,9 @@ const (
 	// base: both hold material the reader keeps, and neither depends on a
 	// server or an assistant.
 	sectionBookmarks
+	// sectionAccounts is the local account manager. It is appended after the
+	// library so every earlier section keeps its saved value.
+	sectionAccounts
 )
 
 // State owns the complete interactive state of the window.
@@ -499,6 +502,7 @@ type State struct {
 	wechat             wechatState
 	wiki               wikiPageState
 	bookmarks          bookmarksPageState
+	accounts           accountsPageState
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -1398,6 +1402,13 @@ func (state *State) Close() {
 		state.bookmarks.store.Close()
 		state.bookmarks.store = nil
 	}
+	state.stopAccountsAutoLock()
+	if state.accounts.vault != nil {
+		state.accounts.vault.Lock()
+		state.accounts.vault = nil
+	}
+	state.clearAccountEdit()
+	state.accounts.rows = nil
 	if state.update.install.cancel != nil {
 		state.update.install.cancel()
 		state.update.install.cancel = nil
@@ -2461,6 +2472,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.save()
 	case id == hitBookmarks || state.isBookmarksHit(id):
 		state.clickBookmarks(id)
+		state.save()
+	case id == hitAccounts || state.isAccountsHit(id):
+		state.clickAccounts(id)
 		state.save()
 	case id == hitSidebarLayout:
 		if state.sidebarLayout == sidebarMenuLayoutHorizontal {

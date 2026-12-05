@@ -1617,6 +1617,8 @@ func (state *State) workspaceName() string {
 		return "wiki"
 	case sectionBookmarks:
 		return "bookmarks"
+	case sectionAccounts:
+		return "accounts"
 	default:
 		return "wiki"
 	}
@@ -1712,6 +1714,8 @@ func (state *State) restoreWorkspace(workspace string) {
 		state.activeSection = sectionWiki
 	case "bookmarks":
 		state.activeSection = sectionBookmarks
+	case "accounts":
+		state.activeSection = sectionAccounts
 	default:
 		// A new state file has no page saved, and a file from a newer build may
 		// name a page this build does not have. Both open on the knowledge base,

@@ -36,6 +36,8 @@ const (
 	navPageWiki
 	// navPageBookmarks is the saved-link library beside the knowledge base.
 	navPageBookmarks
+	// navPageAccounts is the local, master-password-sealed account manager.
+	navPageAccounts
 	navPageCount
 )
 
@@ -43,7 +45,7 @@ const (
 // away only its row: the page keeps its section, its shortcuts, its
 // command-palette entry and its state, so it is still reachable and nothing
 // moves when it is shown again.
-type navHidden uint16
+type navHidden uint32
 
 func (hidden navHidden) has(page navPage) bool {
 	return page < navPageCount && hidden&(navHidden(1)<<page) != 0
@@ -92,6 +94,8 @@ func (page navPage) key() string {
 		return "wiki"
 	case navPageBookmarks:
 		return "bookmarks"
+	case navPageAccounts:
+		return "accounts"
 	}
 	return ""
 }
@@ -162,6 +166,7 @@ var sidebarPages = [...]sidebarPage{
 	{navPageWechat, hitWeChat, iconWeChat, sectionWechat},
 	{navPageWiki, hitWiki, iconDirectoryTree, sectionWiki},
 	{navPageBookmarks, hitBookmarks, iconLink, sectionBookmarks},
+	{navPageAccounts, hitAccounts, iconKey, sectionAccounts},
 }
 
 // navPageRow is the row a page index names.
@@ -289,6 +294,8 @@ func (state *State) navPageLabel(page navPage) string {
 		return state.wikiText("Knowledge base", "知识库")
 	case navPageBookmarks:
 		return state.bookmarksText("Bookmarks", "收藏")
+	case navPageAccounts:
+		return state.accountsText("Accounts", "账号管理")
 	}
 	return ""
 }
@@ -414,6 +421,7 @@ var sidebarGroups = [...]sidebarGroup{
 	{id: hitHosts, icon: iconHosts, key: "hosts", page: navPageHosts},
 	{id: hitServerManagement, icon: iconFolderOpen, key: "server-management", container: true, pages: serverGroupPages[:]},
 	{id: hitSystemTools, icon: iconWrench, key: "system-tools", page: navPageSystemTools},
+	{id: hitAccounts, icon: iconKey, key: "accounts", page: navPageAccounts},
 	{id: hitWeChat, icon: iconWeChat, key: "wechat", page: navPageWechat},
 	{id: hitNotes, icon: iconNotebook, key: "notes", page: navPageNotes},
 	{id: hitNewFeatures, icon: iconSparkles, key: "new-features", page: navPageNewFeatures},
