@@ -9,7 +9,13 @@ import (
 	"motty/internal/sshconn"
 )
 
+// typeSearch types into the hosts page's search box, which exists only while
+// that page is the one on show: the window opens on the knowledge base now, so
+// the helper goes there first and stays there for the rest of the test.
 func typeSearch(state *State, value string) {
+	if state.activeSection != sectionHosts {
+		state.setActiveSection(sectionHosts)
+	}
 	app.TextEvent{Kind: app.TextInsert, Text: value}.Apply(state.EditorFor(hitSearch))
 	state.syncVisible()
 }
@@ -31,6 +37,7 @@ func doubleClick(state *State, target gfx.ID) gfx.EventResult {
 func TestConnectIsDisabledUntilTheSearchBoxHoldsSomething(t *testing.T) {
 	world, options := newWorld(t)
 	state := newTestState(t, options)
+	state.setActiveSection(sectionHosts)
 	if !connectHit(t, state).Disabled {
 		t.Fatal("Connect is enabled with an empty search box")
 	}
@@ -311,6 +318,7 @@ func TestHostCatalogPointerDoesNotActivateAnOpenWorkspace(t *testing.T) {
 func TestEnterConnectsTheFocusedRowTheSelectedHostAndTheSearchBox(t *testing.T) {
 	world, options := newWorld(t)
 	state := newTestState(t, options)
+	state.setActiveSection(sectionHosts)
 	enter := func(target gfx.ID) gfx.EventResult {
 		return state.Key(gfx.KeyEvent{Key: gfx.KeyEnter, Target: target})
 	}
@@ -480,6 +488,7 @@ func TestSearchFieldDeclaresTheGeometryOfItsOwnText(t *testing.T) {
 
 func TestSearchBoxKeepsSteadyStatePaintAllocationFree(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	state.setActiveSection(sectionHosts)
 	typeSearch(state, "servers")
 	var canvas gfx.Canvas
 	size := gfx.Size{Width: 1400, Height: 900}

@@ -13,6 +13,8 @@ import (
 // every row at once.
 func TestSidebarHidesOnlyThePageRow(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The server pages this test names sit behind the first-level switch.
+	state.hiddenGroupNav = 0
 	state.setLanguage(i18n.Chinese)
 	size := gfx.Size{Width: 1400, Height: 900}
 	paint := func() *gfx.Canvas {
@@ -71,6 +73,99 @@ func TestSidebarHidesOnlyThePageRow(t *testing.T) {
 	state.Click(hitSidebarSettingsClose)
 	if _, ok := hitByID(paint(), hitNotes); !ok {
 		t.Fatal("Show all did not bring back every sidebar row")
+	}
+}
+
+// The hidden groups are saved by name, so the file survives a reorder and a key
+// this build does not know is dropped rather than hiding the wrong menu.
+func TestHiddenNavGroupsRoundTrip(t *testing.T) {
+	var hidden navGroupHidden
+	hidden = hidden.set("server-management", true)
+	hidden = hidden.set("wechat", true)
+	if got, want := hidden.savedKeys(), []string{"server-management", "wechat"}; !slices.Equal(got, want) {
+		t.Fatalf("saved keys = %v, want %v", got, want)
+	}
+	restored := hiddenNavGroups(append(hidden.savedKeys(), "from-a-newer-build"))
+	if !restored.has("server-management") || !restored.has("wechat") {
+		t.Fatal("a saved group did not come back closed")
+	}
+	if unknown := hiddenNavGroups([]string{"from-a-newer-build"}); unknown != 0 {
+		t.Fatalf("a key this build does not know leaked into the set: %v", unknown.savedKeys())
+	}
+	if restored.set("wechat", false).has("wechat") {
+		t.Fatal("a group opened again stayed closed")
+	}
+}
+
+// Closing a first-level menu closes every page under it and leaves the page
+// switches where they were: opening it again brings back exactly the rows that
+// were on show before, not all of them.
+func TestClosingFirstLevelMenuKeepsThePageSwitches(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	// The test closes a menu that the fresh state already closed.
+	state.hiddenGroupNav = 0
+	size := gfx.Size{Width: 1400, Height: 900}
+	paint := func() *gfx.Canvas {
+		canvas := &gfx.Canvas{}
+		state.Paint(canvas, size)
+		return canvas
+	}
+	// Close one page of the menu first, so the group switch has something to keep.
+	state.hiddenNav = state.hiddenNav.set(navPageWorkspaces, true)
+	if _, ok := hitByID(paint(), hitHosts); !ok {
+		t.Fatal("the Hosts row is not painted while its menu is open")
+	}
+
+	serverGroup, ok := sidebarGroupByID(hitServerManagement)
+	if !ok {
+		t.Fatal("the server menu is not in the sidebar")
+	}
+	state.Click(hitSettings)
+	state.Click(hitSidebarSettingsOpen)
+	clickPageLabel(t, state, gfx.RoleSwitch, state.navGroupLabel(serverGroup))
+	if !state.hiddenGroupNav.has(serverGroup.key) {
+		t.Fatal("the group switch did not close the server menu")
+	}
+	state.Click(hitSidebarSettingsClose)
+
+	canvas := paint()
+	for _, id := range []gfx.ID{hitHosts, hitWorkspaces, hitKeychain} {
+		if _, ok := hitByID(canvas, id); ok {
+			t.Fatalf("%d still has a row after its menu closed", id)
+		}
+	}
+	if _, ok := hitByID(canvas, hitNotes); !ok {
+		t.Fatal("closing one menu took another menu's row away")
+	}
+
+	// The settings page is still on show, so the dialog opens straight from it.
+	state.Click(hitSidebarSettingsOpen)
+	clickPageLabel(t, state, gfx.RoleSwitch, state.navGroupLabel(serverGroup))
+	state.Click(hitSidebarSettingsClose)
+	if state.hiddenGroupNav.has(serverGroup.key) {
+		t.Fatal("the group switch did not open the server menu again")
+	}
+	canvas = paint()
+	if _, ok := hitByID(canvas, hitHosts); !ok {
+		t.Fatal("opening the menu did not bring the Hosts row back")
+	}
+	if _, ok := hitByID(canvas, hitWorkspaces); ok {
+		t.Fatal("opening the menu forgot that Workspaces was closed on its own")
+	}
+}
+
+// Show all clears the menus as well as the pages: the dialog's one reset has to
+// undo both levels, or a closed menu stays invisible with no page switch to
+// explain why.
+func TestShowAllReopensEveryMenu(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	state.hiddenGroupNav = defaultHiddenNavGroups()
+	state.hiddenNav = state.hiddenNav.set(navPageNotes, true)
+	state.Click(hitSettings)
+	state.Click(hitSidebarSettingsOpen)
+	state.Click(hitSidebarSettingsShowAll)
+	if state.hiddenGroupNav != 0 || state.hiddenNav != 0 {
+		t.Fatalf("Show all left hidden groups=%v pages=%v", state.hiddenGroupNav.savedKeys(), state.hiddenNav.savedKeys())
 	}
 }
 

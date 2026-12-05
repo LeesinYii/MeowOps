@@ -31,6 +31,9 @@ const (
 	navPageSystemTools
 	// navPageWechat is the local WeChat archive and search page.
 	navPageWechat
+	// navPageWiki is the knowledge base page. It is appended last for the same
+	// reason as the pages above: the saved page keys stay stable.
+	navPageWiki
 	navPageCount
 )
 
@@ -83,6 +86,8 @@ func (page navPage) key() string {
 		return "system-tools"
 	case navPageWechat:
 		return "wechat"
+	case navPageWiki:
+		return "wiki"
 	}
 	return ""
 }
@@ -151,6 +156,7 @@ var sidebarPages = [...]sidebarPage{
 	{navPageNewFeatures, hitNewFeatures, iconSparkles, sectionNewFeatures},
 	{navPageSystemTools, hitSystemTools, iconWrench, sectionSystemTools},
 	{navPageWechat, hitWeChat, iconWeChat, sectionWechat},
+	{navPageWiki, hitWiki, iconDirectoryTree, sectionWiki},
 }
 
 // navPageRow is the row a page index names.
@@ -241,8 +247,6 @@ func (state *State) moveSidebarPage(from, to int) {
 	} else {
 		state.navRows = pages
 	}
-	// The dialog lists these rows; the list's keys and labels read the pages.
-	state.sidebarEditor.pages = state.navPages()
 	state.save()
 }
 
@@ -275,7 +279,9 @@ func (state *State) navPageLabel(page navPage) string {
 	case navPageSystemTools:
 		return m.NavSystemTools
 	case navPageWechat:
-		return state.wechatText("WeChat Assistant", "微信助手", "微信助手")
+		return state.weChatPageLabel()
+	case navPageWiki:
+		return state.wikiText("Knowledge base", "知识库")
 	}
 	return ""
 }
@@ -309,17 +315,72 @@ func sidebarMenuLayoutFromString(value string) sidebarMenuLayout {
 // of its own and shows as a single row in the vertical rail and a single button
 // on the bar.
 type sidebarGroup struct {
-	id        gfx.ID
-	icon      uint8
+	id   gfx.ID
+	icon uint8
+	// key names the group in the saved hidden set, so the file keeps its meaning
+	// if the groups are ever reordered.
+	key       string
 	container bool
 	page      navPage   // the leaf's page
 	pages     []navPage // the container's second-level pages
 }
 
-// serverGroupPages are the second-level pages of 服务器管理（SSH）: every page
-// except the two leaves, which stand as first-level menus of their own.
+// navGroupHidden is the set of first-level menus the main menu leaves out. A
+// hidden group takes its whole subtree with it: no heading, no rows, no bar
+// button. The pages keep their own hidden flags, so opening the group again
+// brings back exactly the rows that were on show before it was closed.
+type navGroupHidden uint32
+
+func navGroupIndex(key string) int {
+	for index := range sidebarGroups {
+		if sidebarGroups[index].key == key {
+			return index
+		}
+	}
+	return -1
+}
+
+func (hidden navGroupHidden) has(key string) bool {
+	index := navGroupIndex(key)
+	return index >= 0 && index < 32 && hidden&(navGroupHidden(1)<<index) != 0
+}
+
+func (hidden navGroupHidden) set(key string, hiddenNow bool) navGroupHidden {
+	index := navGroupIndex(key)
+	if index < 0 || index >= 32 {
+		return hidden
+	}
+	if hiddenNow {
+		return hidden | (navGroupHidden(1) << index)
+	}
+	return hidden &^ (navGroupHidden(1) << index)
+}
+
+// savedKeys lists the hidden groups in menu order, as the state file holds them.
+func (hidden navGroupHidden) savedKeys() []string {
+	var keys []string
+	for index := range sidebarGroups {
+		if hidden.has(sidebarGroups[index].key) {
+			keys = append(keys, sidebarGroups[index].key)
+		}
+	}
+	return keys
+}
+
+// hiddenNavGroups reads a saved group set. A key this build does not know is
+// dropped, so a state file from a newer build loses nothing the user can see.
+func hiddenNavGroups(keys []string) navGroupHidden {
+	var hidden navGroupHidden
+	for _, key := range keys {
+		hidden = hidden.set(strings.TrimSpace(key), true)
+	}
+	return hidden
+}
+
+// serverGroupPages are the second-level pages of 服务器管理（SSH）. The hosts page
+// is not among them: it stands as a first-level row, because it is the page the
+// SSH side of the window is worked from.
 var serverGroupPages = [...]navPage{
-	navPageHosts,
 	navPageWorkspaces,
 	navPageMonitor,
 	navPageSessionLogs,
@@ -330,16 +391,31 @@ var serverGroupPages = [...]navPage{
 	navPageSnippets,
 }
 
-// sidebarGroups is the main menu's first-level order: 服务器管理（SSH） holds
-// the server and tool pages, 笔记 stands on its own, and 新功能 is the menu the
-// window's new features are added to.
+// sidebarGroups is the main menu's first-level order: the knowledge base, the
+// hosts page, then 服务器管理（SSH） holding the rest of the server and tool pages,
+// 笔记 standing on its own, and 新功能 the menu the window's new features are
+// added to.
 var sidebarGroups = [...]sidebarGroup{
-	{id: hitServerManagement, icon: iconFolderOpen, container: true, pages: serverGroupPages[:]},
-	{id: hitSystemTools, icon: iconWrench, page: navPageSystemTools},
-	{id: hitWeChat, icon: iconWeChat, page: navPageWechat},
-	{id: hitNotes, icon: iconNotebook, page: navPageNotes},
-	{id: hitNewFeatures, icon: iconSparkles, page: navPageNewFeatures},
+	// The knowledge base comes first: it is the page the window opens on, and a
+	// menu whose first row is not the landing page makes the reader hunt for
+	// where they already are.
+	{id: hitWiki, icon: iconDirectoryTree, key: "wiki", page: navPageWiki},
+	// The hosts page keeps its own row rather than a place inside 服务器管理: a
+	// reader who opens this window to reach a server must not have to open a
+	// group the settings may have closed.
+	{id: hitHosts, icon: iconHosts, key: "hosts", page: navPageHosts},
+	{id: hitServerManagement, icon: iconFolderOpen, key: "server-management", container: true, pages: serverGroupPages[:]},
+	{id: hitSystemTools, icon: iconWrench, key: "system-tools", page: navPageSystemTools},
+	{id: hitWeChat, icon: iconWeChat, key: "wechat", page: navPageWechat},
+	{id: hitNotes, icon: iconNotebook, key: "notes", page: navPageNotes},
+	{id: hitNewFeatures, icon: iconSparkles, key: "new-features", page: navPageNewFeatures},
 }
+
+// navVisibleSlots is the size of State.navVisible. It is a compile-time check
+// that a menu added later still fits the reused slice.
+const navVisibleSlots = 8
+
+var _ = [navVisibleSlots]struct{}{}[navVisibleSlots-len(sidebarGroups)]
 
 // navGroupLabel is a first-level menu's name.
 func (state *State) navGroupLabel(group *sidebarGroup) string {
@@ -373,23 +449,56 @@ func (state *State) navGroupPages(group *sidebarGroup) []navPage {
 }
 
 // navGroupVisiblePages are the pages of a group the settings left on show. A
-// group whose pages are all hidden keeps no row and no button either.
+// group whose pages are all hidden keeps no row and no button either, and a
+// hidden group shows none of them whatever their own flags say.
 func (state *State) navGroupVisiblePages(group *sidebarGroup) []navPage {
-	pages := make([]navPage, 0, len(group.pages)+1)
-	for _, page := range state.navGroupPages(group) {
-		if navPageAvailable(page) && !state.hiddenNav.has(page) {
-			pages = append(pages, page)
+	// This runs for every group on every paint, so its slice is reused rather
+	// than made: a page row that allocates twice a frame is a page row that
+	// allocates forever. The result is only valid until the next call for the
+	// same group, which is all a caller drawing that group needs.
+	index := navGroupIndex(group.key)
+	if index < 0 || index >= len(state.navVisible) {
+		return nil
+	}
+	pages := state.navVisible[index][:0]
+	if state.hiddenGroupNav.has(group.key) {
+		state.navVisible[index] = pages
+		return nil
+	}
+	if group.container {
+		for _, page := range group.pages {
+			if navPageAvailable(page) && !state.hiddenNav.has(page) {
+				pages = append(pages, page)
+			}
 		}
+	} else if navPageAvailable(group.page) && !state.hiddenNav.has(group.page) {
+		pages = append(pages, group.page)
+	}
+	state.navVisible[index] = pages
+	if len(pages) == 0 {
+		return nil
 	}
 	return pages
+}
+
+// navGroupShown reports whether the first-level menu itself is on show. Every
+// row and every bar button asks this, so closing a group closes its subtree in
+// one step.
+func (state *State) navGroupShown(group *sidebarGroup) bool {
+	return len(state.navGroupVisiblePages(group)) > 0
 }
 
 // navPageAvailable says whether this build has the page at all. Hosts leaves
 // every page available; the System tools page follows its package, which is
 // Windows-only, so other targets keep no row, no button and no palette entry.
 func navPageAvailable(page navPage) bool {
-	if page == navPageSystemTools {
+	switch page {
+	case navPageSystemTools:
 		return systemToolsSupported()
+	case navPageWechat:
+		// The assistant is a build option: a public build leaves the page, its
+		// row and its palette entry out entirely.
+		return wechatPageBuilt
 	}
 	return true
 }
@@ -406,6 +515,17 @@ func (state *State) navGroupCollapsed(id gfx.ID) bool {
 	// by its chevron. The horizontal bar's menu opens a container by default
 	// because its dropdown is already one click deep.
 	return false
+}
+
+// defaultHiddenNavGroups is the menu a state file without a saved group set
+// starts from: the SSH tools group stays behind its switch.
+//
+// It may stay hidden now that the hosts page has a row of its own: closing the
+// group costs the pages inside it, not the way to a server. While the hosts page
+// lived inside that group, hiding it by default left a new window with no way to
+// reach SSH at all.
+func defaultHiddenNavGroups() navGroupHidden {
+	return navGroupHidden(0).set("server-management", true)
 }
 
 // setNavGroupCollapsed records whether a container's pages are folded away.

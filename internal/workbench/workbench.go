@@ -472,6 +472,10 @@ const (
 	// sectionWechat is the local WeChat archive page. It is appended after the
 	// system tools page so existing section values keep their meaning.
 	sectionWechat
+	// sectionWiki is the knowledge base page. It is appended after the WeChat
+	// page so existing section values keep their meaning, and it is in every
+	// build: the bundle is plain files and needs no assistant to exist.
+	sectionWiki
 )
 
 // State owns the complete interactive state of the window.
@@ -489,6 +493,7 @@ type State struct {
 	dashboard          dashboardState
 	systemTools        systemToolsState
 	wechat             wechatState
+	wiki               wikiPageState
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -592,6 +597,13 @@ type State struct {
 	// navRows is the sidebar's pages in the order the user arranged them in
 	// Settings. nil is the order sidebarPages declares, which writes nothing.
 	navRows []sidebarPage
+	// navVisible holds each first-level menu's pages on show, reused every paint
+	// so drawing the rail allocates nothing. Index is the group's menu position.
+	navVisible [8][]navPage
+	// hiddenGroupNav is the set of first-level menus the sidebar leaves out.
+	// Closing a group closes its whole subtree without touching the page flags,
+	// so opening it again restores exactly the rows that were on show.
+	hiddenGroupNav navGroupHidden
 	// terminalOnly is the terminal-only interface: the window keeps its local
 	// terminals and leaves out every page, panel and tool of host management
 	// (see terminal_only.go). It covers the other preferences without changing
@@ -664,16 +676,22 @@ type State struct {
 	bastionAllCountText    string
 	proxyBatch             proxyBatchAssociateDialog
 	activeSection          uint8
-	hostFilterOn           bool   // only the group named hostFilter is listed
-	hostFilter             string // a group name; empty is the unnamed bucket
-	hostFilterMenu         bool   // the chips that did not fit, as a menu
-	hostFilterHidden       int    // the first of hostChips whose chip is in that menu
-	hostChips              []int  // the groups that get a chip, as indexes of hostGroups
-	chipMenu               hostChipMenu
-	filterMoreButton       gfx.Rect
-	hostTotalDigits        string
-	groupMenu              groupMenuAnchor // where the Move group picker opens
-	moveGroups             *hostMoveGroupMenu
+
+	// restoredPage is set when the window opened on a page the state file
+	// named. It is what lets a test fixture tell "the product chose this page"
+	// from "the user was here last time".
+	restoredPage bool
+
+	hostFilterOn     bool   // only the group named hostFilter is listed
+	hostFilter       string // a group name; empty is the unnamed bucket
+	hostFilterMenu   bool   // the chips that did not fit, as a menu
+	hostFilterHidden int    // the first of hostChips whose chip is in that menu
+	hostChips        []int  // the groups that get a chip, as indexes of hostGroups
+	chipMenu         hostChipMenu
+	filterMoreButton gfx.Rect
+	hostTotalDigits  string
+	groupMenu        groupMenuAnchor // where the Move group picker opens
+	moveGroups       *hostMoveGroupMenu
 	// hostGroupCopy makes the group picker's choice a destination for copies
 	// rather than for moves; hostClipboard is what Paste duplicates.
 	hostGroupCopy     bool
@@ -1462,7 +1480,7 @@ func New(options Options) *State {
 		nextForwardID:      1,
 		forwardStarts:      make(chan forwardStartResult, 16),
 		nextProxyID:        1,
-		activeSection:      sectionHosts,
+		activeSection:      sectionWiki,
 		language:           i18n.English,
 		messages:           messages,
 		status:             messages.StatusReadyIdle,
@@ -2416,13 +2434,11 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clearBroadcast()
 		state.setActiveSection(sectionSystemTools)
 		state.save()
-	case id == hitWeChat:
-		state.clearBroadcast()
-		state.setActiveSection(sectionWechat)
-		state.ensureWeChatArchiveLoaded()
+	case id == hitWeChat || state.isWeChatHit(id):
+		state.clickWeChat(id)
 		state.save()
-	case state.isWeChatHit(id):
-		state.handleWeChatClick(id)
+	case id == hitWiki || state.isWikiHit(id):
+		state.clickWiki(id)
 		state.save()
 	case id == hitSidebarLayout:
 		if state.sidebarLayout == sidebarMenuLayoutHorizontal {
@@ -3608,6 +3624,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result := state.notesKey(event); result.Handled {
+		return result
+	}
+	if result, handled := state.wikiSearchKey(event); handled {
 		return result
 	}
 	if result, handled := state.workspaceCardsKey(event); handled {

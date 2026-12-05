@@ -1,0 +1,32 @@
+# 知识库设置。改这里只是改下一轮循环的行为，不影响已有页面。
+schema: 1
+
+# 投递箱收进来时，没有写 origin 的文件记成什么来源。
+ingest:
+  default_origin: note
+
+# 维护循环的质量门槛。跑一轮时程序会读这里的阈值和五维权重：
+# 程序算得出引用完整、信息增益、不重复、格式，溯源交给另一个会话拿原文核。
+# 改这里就是改下一轮的闸门，不追溯已有页面的分数。
+loop:
+  # 百分制，与 docs/wiki-standard.md 第五节同一口径。
+  threshold: 80
+  # 达标后每轮最多回溯修几处历史遗留问题。0 表示只做当轮。
+  backlog_per_round: 0
+  weights:
+    traceability: 30   # 溯源准确
+    references: 25     # 引用完整
+    gain: 20           # 信息增益
+    distinctness: 15   # 不重复
+    format: 10         # 格式合规
+  # 各档得分的百分比：clean 拿满，fatal 为零。
+  scale:
+    clean: 100
+    minor: 80
+    moderate: 60
+    serious: 30
+    fatal: 0
+
+# 索引里列多少篇最近素材。其余靠检索。
+index:
+  recent_sources: 50

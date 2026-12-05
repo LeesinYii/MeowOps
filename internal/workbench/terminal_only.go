@@ -219,7 +219,26 @@ func (state *State) navigationRailWidth() float32 {
 	return 0
 }
 
-// navPageShown reports whether the sidebar has a row for the page.
+// navPageShown reports whether the sidebar has a row for the page: the
+// terminal-only interface leaves every page out, the page's own switch can close
+// it, and so can the first-level menu above it.
 func (state *State) navPageShown(page navPage) bool {
-	return !state.terminalOnly && !state.hiddenNav.has(page)
+	if state.terminalOnly || state.hiddenNav.has(page) {
+		return false
+	}
+	if !navPageAvailable(page) {
+		return false
+	}
+	for index := range sidebarGroups {
+		group := &sidebarGroups[index]
+		if !state.hiddenGroupNav.has(group.key) {
+			continue
+		}
+		for _, candidate := range state.navGroupPages(group) {
+			if candidate == page {
+				return false
+			}
+		}
+	}
+	return true
 }

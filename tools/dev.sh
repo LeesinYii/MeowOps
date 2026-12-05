@@ -42,7 +42,7 @@ stop() {
 build_sign_launch() {
 	say building "building motty-dev from $PWD"
 	SECONDS=0
-	if ! go build -tags dev -o "$bin" ./cmd/motty; then {
+	if ! go build -tags dev,wxhelper -o "$bin" ./cmd/motty; then {
 		say fail "build failed" >&2
 		return 1
 	}; fi

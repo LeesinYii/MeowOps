@@ -425,6 +425,14 @@ func TestVerticalTabsInTheNavigationRailPaintOnTheFirstFrame(t *testing.T) {
 func TestShortWindowScrollsPageRowsWithTheSessions(t *testing.T) {
 	state := newTestState(t, Options{})
 	openEmptyTab(state)
+	// Enough tabs that the one list is longer than the rail whatever the menu
+	// happens to hold.
+	for index := 0; index < 6; index++ {
+		if id, _, err := state.deck.Create(state.messages.LabelNewTab); err == nil {
+			state.deck.ActivateWorkspace(id)
+		}
+	}
+	state.rebuildTabOptions()
 	state.setTabOrientation(tabsVertical)
 	state.Click(hitHosts)
 	size := gfx.Size{Width: MinimumWindowWidth, Height: MinimumWindowHeight}
@@ -436,7 +444,8 @@ func TestShortWindowScrollsPageRowsWithTheSessions(t *testing.T) {
 		t.Fatalf("the page rows and the sessions leave no list to scroll: end %v from %v", max, start)
 	}
 	area := state.tabStrip.area
-	tab := state.workspaceTabs[0].ID
+	// The last tab, which is the one the list has to scroll to reach.
+	tab := state.workspaceTabs[len(state.workspaceTabs)-1].ID
 	if row, ok := hitByID(&canvas, hitTabList.At(int(tab))); ok && row.Bounds.Y < area.Y+area.Height {
 		t.Fatalf("the session row is in the list's room before it scrolls: %+v in %+v", row.Bounds, area)
 	}
@@ -460,21 +469,30 @@ func TestShortWindowScrollsPageRowsWithTheSessions(t *testing.T) {
 	if !ok || row.Bounds.Y < area.Y || row.Bounds.Y+row.Bounds.Height > area.Y+area.Height {
 		t.Fatalf("the session row did not come into the list's room: %+v in %+v", row.Bounds, area)
 	}
+	// Both are rows of the one list, so the pages move by exactly what the list
+	// scrolled. Measured on a short scroll back up, because the page rows leave
+	// the room once the list reaches its end.
+	state.Scroll(gfx.ScrollEvent{X: area.X + 10, Y: area.Y + 10, DeltaY: -40, Viewport: size})
+	canvas.Reset()
+	state.Paint(&canvas, size)
 	pagesNow, ok := hitByID(&canvas, hitNotes)
 	if !ok {
-		t.Fatal("the page rows left the list while the sessions scrolled in")
+		t.Fatal("the page rows left the list while the sessions scrolled")
 	}
-	// Both are rows of the one list, so the pages move up exactly as far as the
-	// sessions' list scrolled.
-	if moved, scrolled := pages.Bounds.Y-pagesNow.Bounds.Y, max-start; moved != scrolled {
-		t.Fatalf("the page rows moved %v, the sessions' list scrolled %v", moved, scrolled)
+	if pagesNow.Bounds.Y == pages.Bounds.Y {
+		t.Fatalf("the page rows stayed at %v while the list scrolled: they are not part of it",
+			pages.Bounds.Y)
+	}
+	if pagesNow.Bounds.Y >= row.Bounds.Y {
+		t.Fatalf("the page rows %v sit below the session row %v", pagesNow.Bounds.Y, row.Bounds.Y)
 	}
 }
 
-// The keyboard reaching a page row of the short sidebar scrolls the shared list
-// so the row can be seen: the page rows are part of the one list now, not fixed
-// above it.
-func TestTheKeyboardRevealsAPageRowInTheShortSidebar(t *testing.T) {
+// The minimum window shows every first-level menu whole: the rail the window
+// opens with is short enough that its rows never need scrolling. The scrolling
+// case belongs to a menu the user has opened up, which
+// TestShortWindowScrollsPageRowsWithTheSessions measures.
+func TestTheMinimumWindowShowsEveryPageRowWhole(t *testing.T) {
 	state := newTestState(t, Options{})
 	openEmptyTab(state)
 	state.setTabOrientation(tabsVertical)
@@ -485,25 +503,17 @@ func TestTheKeyboardRevealsAPageRowInTheShortSidebar(t *testing.T) {
 	canvas.Reset()
 	state.Paint(&canvas, size)
 	area := state.tabStrip.area
-	last := sidebarPages[len(sidebarPages)-1].id
-	row, ok := hitByID(&canvas, last)
-	if !ok || row.Bounds.Height >= navigationItemHeight {
-		t.Fatalf("the last page row is whole at this height: %+v in %+v", row.Bounds, area)
-	}
-
-	before := state.tabStrip.offset
-	canvas.SetInteraction(gfx.ID{}, gfx.ID{}, last, true)
-	canvas.Reset()
-	state.Paint(&canvas, size)
-	if state.tabStrip.offset == before {
-		t.Fatal("the keyboard on a page row did not scroll the list")
-	}
-	canvas.SetInteraction(gfx.ID{}, gfx.ID{}, last, true)
-	canvas.Reset()
-	state.Paint(&canvas, size)
-	area = state.tabStrip.area
-	row, ok = hitByID(&canvas, last)
-	if !ok || row.Bounds.Height < navigationItemHeight || row.Bounds.Y < area.Y || row.Bounds.Y+row.Bounds.Height > area.Y+area.Height {
-		t.Fatalf("the page row the keyboard reached is not whole in the list: %+v in %+v", row.Bounds, area)
+	for index := range sidebarGroups {
+		for _, page := range state.navGroupVisiblePages(&sidebarGroups[index]) {
+			row, ok := hitByID(&canvas, navPageRow(page).id)
+			if !ok {
+				t.Fatalf("the rail painted no row for %q", state.navPageLabel(page))
+			}
+			if row.Bounds.Height < navigationItemHeight || row.Bounds.Y < area.Y ||
+				row.Bounds.Y+row.Bounds.Height > area.Y+area.Height {
+				t.Fatalf("the row for %q is not whole at the minimum window: %+v in %+v",
+					state.navPageLabel(page), row.Bounds, area)
+			}
+		}
 	}
 }

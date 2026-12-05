@@ -9,11 +9,13 @@ import (
 )
 
 // The Sidebar group of Settings is one row, like the toolbar groups: it names
-// the pages the sidebar shows and opens a dialog to choose them. The dialog is
-// declared the way the toolbar editor is — the same width, the same card rows
-// in a page List, the same footer — so the two read as one settings page.
-// Hiding is the entry only, so the page keeps its section, shortcuts and
-// command entry.
+// the pages the sidebar shows and opens a dialog to choose them. Hiding is the
+// entry only, so the page keeps its section, shortcuts and command entry.
+//
+// The dialog follows the menu's own two levels. A first-level switch closes a
+// whole menu and everything under it; a second-level switch closes one page.
+// Closing a menu leaves its page switches where they are, so opening it again
+// brings back the same rows rather than all of them.
 
 var sidebarSettingsHits = tree.Feature("sidebar-settings")
 
@@ -22,33 +24,23 @@ var (
 	hitSidebarSettingsClose   = tree.ID(sidebarSettingsHits, "close")
 	hitSidebarSettingsDismiss = tree.ID(sidebarSettingsHits, "dismiss")
 	hitSidebarSettingsShowAll = tree.ID(sidebarSettingsHits, "show-all")
-	hitSidebarToggles         = tree.Sub(sidebarSettingsHits, tree.Name("toggle"))
-	hitSidebarHandles         = tree.Sub(sidebarSettingsHits, tree.Name("handle"))
 )
 
-// The dialog's rows are the toolbar editor's card rows and gaps, so a page's
-// switch sits where a toolbar entry's does.
+// The dialog's two row heights: a menu heading is taller than the pages it holds.
 const (
-	sidebarEntryCardHeight = toolbarEntryCardHeight
-	sidebarEntryGap        = toolbarEntryGap
-	sidebarEntryHeight     = toolbarEntryHeight
+	sidebarSettingsGroupHeight = float32(46)
+	sidebarSettingsPageHeight  = float32(38)
+	sidebarSettingsRowGap      = float32(4)
+	sidebarSettingsIndent      = float32(26)
 )
 
 type sidebarSettingsUI struct {
-	// pages are the rows' pages, in the sidebar's order: Hosts first by
-	// default, and every page the user may move or hide.
-	pages []sidebarPage
-	// rows is the entries' list, declared as a page List: it scrolls with the
-	// page's wheel and key routing, as the toolbar editor's does.
-	rows ui.ListState
-	// body and footer declare the dialog's parts, and current is the C they
-	// declare with. They are made once, when the dialog opens, so a paint does
-	// not allocate them again; current is only read while the page declares.
-	body, footer func()
-	current      ui.C
-	rowDecl      func(ui.ListRow)
-	bodyHeight   float32
-	list         ui.Box
+	// shown is what each page's switch shows and writes while the dialog is
+	// open: the switches are bound to it, and a change is applied to hiddenNav.
+	shown [navPageCount]bool
+	// groupShown is the same for the first-level menus, applied to
+	// hiddenGroupNav.
+	groupShown [len(sidebarGroups)]bool
 	// summary is the switch count under the settings row; the counts and the
 	// format it was built from keep a paint from formatting it again.
 	summary       string
@@ -60,11 +52,11 @@ type sidebarSettingsUI struct {
 // sidebarShown counts the sidebar pages on show and the pages the dialog offers.
 func (state *State) sidebarShown() (shown, total int) {
 	for _, item := range sidebarPages {
-		if item.page == navPageHosts {
+		if item.page == navPageHosts || !navPageAvailable(item.page) {
 			continue
 		}
 		total++
-		if !state.hiddenNav.has(item.page) {
+		if state.navPageShown(item.page) {
 			shown++
 		}
 	}
@@ -85,41 +77,12 @@ func (state *State) paintSidebarSettingsRow(page *settingsPage) {
 }
 
 func (state *State) openSidebarSettings() {
-	editor := &state.sidebarEditor
-	*editor = sidebarSettingsUI{pages: state.navPages()}
-	editor.body = func() { state.declareSidebarSettingsBody(editor.current) }
-	editor.footer = func() { state.declareSidebarSettingsFooter(editor.current) }
-	editor.rowDecl = state.declareSidebarEntry
-	editor.rows.Key = func(i int) int { return int(editor.pages[i].page) }
-	editor.rows.Label = func(i int) string { return state.navPageLabel(editor.pages[i].page) }
-	editor.rows.NoTypeahead = true
-	editor.rows.Reorder = func(rows []int, to int) { state.moveSidebarPage(rows[0], to) }
-	editor.rows.Handle = hitSidebarHandles
+	state.sidebarEditor = sidebarSettingsUI{}
 	state.modal = modalSidebarSettings
 }
 
-// clickSidebarSettings handles the dialog's switches and buttons.
-func (state *State) clickSidebarSettings(id gfx.ID) {
-	switch {
-	case id == hitSidebarSettingsClose || id == hitSidebarSettingsDismiss:
-		state.closeModal()
-		return
-	case id == hitSidebarSettingsShowAll:
-		state.hiddenNav = 0
-	case id.Scope() == hitSidebarToggles:
-		page := navPage(item(id))
-		if page == navPageHosts || page >= navPageCount {
-			return
-		}
-		state.hiddenNav = state.hiddenNav.set(page, !state.hiddenNav.has(page))
-	default:
-		return
-	}
-	state.save()
-}
-
-// sidebarSettingsKey closes the dialog on Escape, as the toolbar editor does:
-// the page's List owns the keys it routes, so the dialog keeps its own.
+// sidebarSettingsKey closes the dialog on Escape: the page's scroll owns the
+// wheel, so the dialog keeps only the key it answers itself.
 func (state *State) sidebarSettingsKey(event gfx.KeyEvent) gfx.EventResult {
 	if state.modal != modalSidebarSettings {
 		return gfx.EventResult{}
@@ -131,83 +94,160 @@ func (state *State) sidebarSettingsKey(event gfx.KeyEvent) gfx.EventResult {
 	return gfx.EventResult{}
 }
 
-// sidebarSettingsScroll gives the wheel over the pages to the page's list and
-// keeps it from reaching what lies behind the dialog.
+// sidebarSettingsScroll gives the wheel to the dialog's scrolling body and keeps
+// it from reaching what lies behind the dialog.
 func (state *State) sidebarSettingsScroll(event gfx.ScrollEvent) gfx.EventResult {
-	result := gfx.EventResult{Handled: true}
-	if pointInRect(event.X, event.Y, state.sidebarEditor.list.Rect()) {
-		result = state.windowPage().RouteWheel(event)
-		result.Handled = true
-	}
+	result := state.windowPage().RouteWheel(event)
+	result.Handled = true
 	return result
 }
 
-// declareSidebarSettings declares the dialog as a dialog of the workbench
-// page: its body is the room the page List is painted into.
-func (state *State) declareSidebarSettings(c ui.C) {
-	if state.modal != modalSidebarSettings {
+// clickSidebarSettings handles the dialog's buttons.
+func (state *State) clickSidebarSettings(id gfx.ID) {
+	switch id {
+	case hitSidebarSettingsClose, hitSidebarSettingsDismiss:
+		state.closeModal()
+		return
+	case hitSidebarSettingsShowAll:
+		state.hiddenNav = 0
+		state.hiddenGroupNav = 0
+	default:
 		return
 	}
-	editor, m := &state.sidebarEditor, state.messages
-	listHeight := float32(len(editor.pages)) * sidebarEntryHeight
-	viewport := dialogViewport(c)
-	editor.bodyHeight = min(listHeight, max(viewport.Height-250, 96))
-	editor.current = c
-	dialog := ui.Dialog(c, ui.DialogSpec{
-		Title: m.SettingsSidebar, Description: m.SettingsSidebarHint,
-		Width: 560, Layer: dialogLayer, Scope: dialogScope,
-		DismissID: hitSidebarSettingsDismiss, CloseID: hitSidebarSettingsClose,
-	})
-	dialog.Body(editor.body)
-	dialog.Footer(editor.footer)
+	state.save()
 }
 
-// declareSidebarSettingsBody declares the dialog's body: the pages' list in
-// the room the dialog leaves for it.
-func (state *State) declareSidebarSettingsBody(c ui.C) {
-	editor := &state.sidebarEditor
-	ui.Column(c).FillWidth().Height(editor.bodyHeight).Shrink(0).Children(func() {
-		editor.list = ui.List(c, &editor.rows, len(editor.pages), editor.rowDecl).Grow(1).MinHeight(0).FillWidth().
-			PadSides(0, 14, 0, 0).AlwaysScrollbars().ScrollbarSize(14).
-			Label(state.messages.SettingsSidebar)
-	})
-}
-
-// declareSidebarSettingsFooter declares the dialog's actions in its footer.
-func (state *State) declareSidebarSettingsFooter(c ui.C) {
-	m := state.messages
-	state.dialogActionFooter(c,
-		components.ButtonAction{ID: hitSidebarSettingsShowAll, Label: m.SettingsSidebarShowAll, Variant: components.ButtonOutline},
-		components.ButtonAction{ID: hitSidebarSettingsClose, Label: m.Toolbars.Close, Variant: components.ButtonSecondary},
-	)
-}
-
-// declareSidebarEntry declares one page of the dialog's list: its drag handle,
-// icon, name and switch, in a card row the list measures and scrolls. Hosts
-// can be moved like any row but not hidden, so its switch is disabled.
-func (state *State) declareSidebarEntry(row ui.ListRow) {
-	c, editor, theme := row.C, &state.sidebarEditor, state.Theme()
-	page := editor.pages[row.Index]
-	label := state.navPageLabel(page.page)
-	checked := !state.hiddenNav.has(page.page)
-	color := theme.Foreground
-	if !checked {
-		color = theme.MutedForeground
+// sidebarSettingsRowCount counts the dialog's rows: one heading per menu and one
+// row per page a menu holds.
+func sidebarSettingsRowCount() (headings, pages int) {
+	for index := range sidebarGroups {
+		group := &sidebarGroups[index]
+		if !navPageAvailable(group.page) && !group.container {
+			continue
+		}
+		headings++
+		if group.container {
+			for _, page := range group.pages {
+				if navPageAvailable(page) {
+					pages++
+				}
+			}
+		}
 	}
-	// The List measures the element it declares. Give it the card and the gap as
-	// one row so scrolling reaches the card's whole height at the end.
-	row.Element.Height(sidebarEntryHeight).Children(func() {
-		ui.Row(c).FillWidth().Height(sidebarEntryCardHeight).MarginBottom(sidebarEntryGap).PadSides(0, 7, 0, 3).Gap(8).Items(ui.Center).
-			Radius(theme.Metrics.RadiusControl).Border(1, theme.Border).Background(theme.Background).Children(func() {
-			// The handle is named by its row: the list starts a drag from the handle
-			// the row's index names (ListState.Handle).
-			reorderHandle(c, hitSidebarHandles.At(row.Index), label, false, sidebarEntryCardHeight)
-			ui.Row(c).Grow(1).Gap(10).Items(ui.Center).Children(func() {
-				ui.Icon(c, lucideIcons[page.icon]).Size(18, 18).Color(color).Shrink(0)
-				ui.Text(c, label).FontSize(theme.Metrics.FontSizeM).Color(color).Ellipsis().Grow(1)
-				ui.Switch(c, state.pageFlag(checked), "").Hit(hitSidebarToggles.At(int(page.page)), label).
-					Disabled(page.page == navPageHosts).Shrink(0)
+	return headings, pages
+}
+
+// setNavGroupHidden closes or opens a whole first-level menu. When the menu that
+// holds the page on show closes, the window falls back to the hosts page so the
+// user is not left looking at a page whose entry just disappeared.
+func (state *State) setNavGroupHidden(group *sidebarGroup, hidden bool) {
+	state.hiddenGroupNav = state.hiddenGroupNav.set(group.key, hidden)
+	if !hidden {
+		return
+	}
+	for _, page := range state.navGroupPages(group) {
+		if state.activeSection == navPageRow(page).section {
+			state.setActiveSection(sectionHosts)
+			return
+		}
+	}
+}
+
+// declareSidebarSettings declares the dialog: the first-level menus in the
+// sidebar's order, each with its own switch and, under a menu that holds pages,
+// one switch per page.
+func (state *State) declareSidebarSettings(c ui.C) {
+	m, theme := state.messages, c.Theme()
+	headings, pages := sidebarSettingsRowCount()
+	total := headings + pages
+	contentHeight := float32(headings)*sidebarSettingsGroupHeight + float32(pages)*sidebarSettingsPageHeight
+	if total > 1 {
+		contentHeight += float32(total-1) * sidebarSettingsRowGap
+	}
+	viewport := dialogViewport(c)
+	bodyHeight := min(contentHeight, max(viewport.Height-250, 96))
+	height := dialogContentHeight(c.Canvas(), *theme, viewport, 520, m.SettingsSidebarHint, bodyHeight)
+	dialog := ui.Dialog(c, ui.DialogSpec{
+		Title: m.SettingsSidebar, Description: m.SettingsSidebarHint, Width: 520, Height: height, Layer: dialogLayer,
+		Scope: dialogScope, DismissID: hitSidebarSettingsDismiss, CloseID: hitSidebarSettingsClose,
+	})
+	dialog.Body(func() {
+		ui.Scroll(c).Fill().AlwaysScrollbars().Children(func() {
+			ui.Column(c).FillWidth().Gap(sidebarSettingsRowGap).Children(func() {
+				for index := range sidebarGroups {
+					group := &sidebarGroups[index]
+					if !group.container && !navPageAvailable(group.page) {
+						continue
+					}
+					state.declareSidebarSettingsGroup(c, index, group)
+					if !group.container {
+						continue
+					}
+					for _, page := range group.pages {
+						if !navPageAvailable(page) {
+							continue
+						}
+						state.declareSidebarSettingsPage(c, page, group)
+					}
+				}
 			})
 		})
+	})
+	dialog.Footer(func() {
+		state.dialogActionFooter(c,
+			components.ButtonAction{ID: hitSidebarSettingsShowAll, Label: m.SettingsSidebarShowAll, Variant: components.ButtonOutline},
+			components.ButtonAction{ID: hitSidebarSettingsClose, Label: m.Toolbars.Close, Variant: components.ButtonSecondary},
+		)
+	})
+}
+
+// declareSidebarSettingsGroup declares one first-level menu's row. A container's
+// switch closes every page under it at once; a leaf's switch is the page switch,
+// since the menu and its page are the same row.
+func (state *State) declareSidebarSettingsGroup(c ui.C, index int, group *sidebarGroup) {
+	editor, theme := &state.sidebarEditor, c.Theme()
+	label := state.navGroupLabel(group)
+	editor.groupShown[index] = !state.hiddenGroupNav.has(group.key)
+	ui.Row(c.KeyInt(index)).FillWidth().Height(sidebarSettingsGroupHeight).Shrink(0).Items(ui.Center).Gap(10).
+		PadSides(0, 12, 0, 12).Background(theme.Card).Border(1, theme.Border).Radius(theme.Metrics.RadiusControl).
+		Children(func() {
+			ui.Icon(c, lucideIcons[group.icon]).Size(18, 18).Color(theme.Foreground).Shrink(0)
+			ui.Text(c, label).FontSize(theme.Metrics.FontSizeM).Weight(gfx.WeightSemibold).
+				Color(theme.Foreground).Grow(1).Shrink(1).Ellipsis()
+			if toggle := ui.Switch(c, &editor.groupShown[index], "").Label(label); toggle.Changed() {
+				hidden := !editor.groupShown[index]
+				c.After(func() {
+					state.setNavGroupHidden(group, hidden)
+					state.save()
+				})
+			}
+		})
+}
+
+// declareSidebarSettingsPage declares one page's row under its menu. The hosts
+// page keeps its switch on and disabled: the window opens there, so it cannot be
+// the one row the menu has lost.
+func (state *State) declareSidebarSettingsPage(c ui.C, page navPage, group *sidebarGroup) {
+	editor, theme := &state.sidebarEditor, c.Theme()
+	row := navPageRow(page)
+	label := state.navPageLabel(page)
+	menuOpen := !state.hiddenGroupNav.has(group.key)
+	editor.shown[page] = !state.hiddenNav.has(page)
+	fixed := page == navPageHosts
+	ui.Row(c).FillWidth().Height(sidebarSettingsPageHeight).Shrink(0).Items(ui.Center).Gap(8).
+		PadSides(0, 12, 0, 12).MarginSides(0, 0, 0, sidebarSettingsIndent).Radius(theme.Metrics.RadiusControl).
+		Disabled(!menuOpen).Children(func() {
+		ui.Icon(c, lucideIcons[row.icon]).Size(15, 15).Color(theme.MutedForeground).Shrink(0)
+		ui.Text(c, label).FontSize(theme.Metrics.FontSizeS).Color(theme.Foreground).Grow(1).Shrink(1).Ellipsis()
+		if fixed || !menuOpen {
+			return
+		}
+		if toggle := ui.Switch(c, &editor.shown[page], "").Label(label); toggle.Changed() {
+			hidden := !editor.shown[page]
+			c.After(func() {
+				state.hiddenNav = state.hiddenNav.set(page, hidden)
+				state.save()
+			})
+		}
 	})
 }

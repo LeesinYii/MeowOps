@@ -10,12 +10,13 @@ import (
 )
 
 // A release build has no component gallery: a state file that saved it falls
-// back to the hosts, and neither the sidebar nor the command palette offers it.
+// back to the page the window opens on, and neither the sidebar nor the command
+// palette offers it.
 func TestReleaseBuildHasNoDebugGallery(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.restoreWorkspace("debug")
-	if state.activeSection != sectionHosts {
-		t.Fatalf("restoring the debug workspace opened section %d, want hosts", state.activeSection)
+	if state.activeSection != sectionWiki {
+		t.Fatalf("restoring the debug workspace opened section %d, want the knowledge base", state.activeSection)
 	}
 
 	_, texts := paintedTexts(state)

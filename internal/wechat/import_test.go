@@ -1,3 +1,5 @@
+//go:build wxhelper
+
 package wechat
 
 import (
@@ -151,6 +153,57 @@ func TestImportActualExport(t *testing.T) {
 	}
 	if overview.Transcribed != 715 || overview.UnknownNames == 0 {
 		t.Fatalf("overview = %+v", overview)
+	}
+}
+
+func TestAnnotationsSurviveSyncDirectorySwitch(t *testing.T) {
+	ctx := context.Background()
+	first := t.TempDir()
+	writeFile(t, filepath.Join(first, "wechat-articles.json"), `[
+		{"t":"第一篇","u":"https://mp.weixin.qq.com/s/one","a":"测试号","ts":1700000000,"s":"收藏"}
+	]`)
+	second := t.TempDir()
+	writeFile(t, filepath.Join(second, "wechat-articles.json"), `[
+		{"t":"第一篇新标题","u":"https://mp.weixin.qq.com/s/one","a":"测试号","ts":1700000000,"s":"推送"}
+	]`)
+	archive, err := Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	if _, err := archive.ImportDir(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	articles, _, err := archive.Articles(ctx, "", "all", 10)
+	if err != nil || len(articles) != 1 {
+		t.Fatalf("articles = %+v, err = %v", articles, err)
+	}
+	tag, err := archive.CreateTag(ctx, "AI")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.SetArticleStar(ctx, articles[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.SetArticleTag(ctx, articles[0].ID, tag.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive.ImportDir(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	articles, _, err = archive.Articles(ctx, "", "all", 10)
+	if err != nil || len(articles) != 1 {
+		t.Fatalf("articles after switch = %+v, err = %v", articles, err)
+	}
+	if !articles[0].Starred || articles[0].Title != "第一篇新标题" {
+		t.Fatalf("annotation or new title lost: %+v", articles[0])
+	}
+	tagMap, err := archive.ArticleTagMap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tagMap[articles[0].ID]; len(got) != 1 || got[0] != "AI" {
+		t.Fatalf("tags after switch = %v", got)
 	}
 }
 

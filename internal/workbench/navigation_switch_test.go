@@ -16,6 +16,11 @@ import (
 func TestNavigationSwitchThroughVisibleControls(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.setLanguage(i18n.Chinese)
+	// The menu ships with 服务器管理 switched off, which is a default the
+	// settings page owns. This test is about whether every row that is on show
+	// can be reached and switches the page, so it puts every row on show first.
+	state.hiddenGroupNav = 0
+	state.hiddenNav = 0
 	session, err := headless.Open(app.Config{
 		Width: 1400, Height: 900, Tree: Tree(), Paint: state.Paint,
 		OnPointer: state.Pointer, OnKey: state.Key, OnShortcut: state.Shortcut,

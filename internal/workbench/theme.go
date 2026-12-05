@@ -129,6 +129,11 @@ type palette struct {
 	success gfx.Color
 	warning gfx.Color
 	danger  gfx.Color
+	// info is the colour of something in progress or worth knowing: a round
+	// that is running, a page that is only "likely" true. It is deliberately
+	// not the accent: the accent is the primary action's ink, and a status line
+	// painted in it reads as another thing to press.
+	info gfx.Color
 
 	// cursor is the terminal's cursor block; ansi are its sixteen named
 	// colors, chosen to stay legible on the terminal background.
@@ -178,6 +183,10 @@ var darkPalette = palette{
 	success: gfx.RGB(98, 206, 136),
 	warning: gfx.RGB(232, 192, 72),
 	danger:  gfx.RGB(240, 120, 120),
+	// The blue the terminal already uses for ansi 4, so a status and a console
+	// line that mean the same thing are the same colour. About 6.8:1 on the
+	// workspace.
+	info: gfx.RGB(110, 160, 240),
 
 	cursor: gfx.RGB(226, 231, 238),
 	termFG: gfx.RGB(226, 231, 238),
@@ -221,9 +230,14 @@ var lightPalette = palette{
 	accentSoft: gfx.RGB(226, 226, 231),
 	onAccent:   gfx.RGB(248, 248, 250),
 
-	success: gfx.RGB(21, 145, 71),
+	// The light palette's semantic colours are a shade deeper than the dark
+	// one's: the same green and red on a near-white ground fall under 4.5:1,
+	// and a status a reader has to squint at is a status nobody reads.
+	success: gfx.RGB(15, 122, 61),
 	warning: gfx.RGB(150, 90, 4),
-	danger:  gfx.RGB(214, 40, 40),
+	danger:  gfx.RGB(196, 36, 36),
+	// The blue the terminal already uses for ansi 4, darker for the same reason.
+	info: gfx.RGB(36, 98, 198),
 
 	cursor: gfx.RGB(38, 38, 42),
 	termFG: gfx.RGB(38, 38, 42),
@@ -240,6 +254,43 @@ func (a appearance) palette() *palette {
 		return &lightPalette
 	}
 	return &darkPalette
+}
+
+// wikiTone is what a sentence is saying, and so what colour it is painted. The
+// knowledge base keeps it beside the sentence it belongs to: a notice is read on
+// some later paint, long after the action that produced it has returned, and the
+// meaning cannot be read back out of the words without parsing them again.
+type wikiTone uint8
+
+const (
+	// wikiToneQuiet is a plain sentence about what just happened.
+	wikiToneQuiet wikiTone = iota
+	// wikiToneInfo is something in progress, or worth knowing.
+	wikiToneInfo
+	// wikiToneSuccess is a result: material came in, a round finished.
+	wikiToneSuccess
+	// wikiToneWarning is something to look at that has not failed: a broken
+	// link, a recogniser that is not configured yet.
+	wikiToneWarning
+	// wikiToneDanger is a failure.
+	wikiToneDanger
+)
+
+// toneColor is the palette colour a tone is painted in. Warning and danger are
+// kept apart on purpose: "fix this when you can" and "this did not work" are
+// different messages, and one colour for both teaches the reader to ignore it.
+func (state *State) toneColor(tone wikiTone) gfx.Color {
+	switch tone {
+	case wikiToneInfo:
+		return state.pal.info
+	case wikiToneSuccess:
+		return state.pal.success
+	case wikiToneWarning:
+		return state.pal.warning
+	case wikiToneDanger:
+		return state.pal.danger
+	}
+	return state.pal.muted
 }
 
 // metrics are the size tokens of every framework component in the workbench, and

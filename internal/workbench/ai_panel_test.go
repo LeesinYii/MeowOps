@@ -1191,6 +1191,9 @@ func TestAWidePanelLeavesTheSectionItsRoom(t *testing.T) {
 	state := newTestState(t, options)
 	t.Cleanup(state.Close)
 	withModel(t, state)
+	// The panel is measured against the section beside it, which is the hosts
+	// page: a card of its own is what the hosts list is drawn in.
+	state.setActiveSection(sectionHosts)
 	state.ai.open = true
 	wide := gfx.Size{Width: 1920, Height: 1080}
 	canvas, _ := paintAt(state, wide)

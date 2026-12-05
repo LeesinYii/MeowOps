@@ -1,3 +1,5 @@
+//go:build wxhelper
+
 package workbench
 
 import (
@@ -9,6 +11,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/wechat"
+	wechatexport "motty/internal/wechat/export"
 )
 
 type wechatArticleSource struct {
@@ -45,16 +48,26 @@ func (state *State) declareWeChatWorkspace(c ui.C) {
 			ui.Text(c, state.wechatText2("Local archives and search", "本地档案与检索")).
 				FontSize(12).Color(pal.muted).Shrink(0).MarginSides(0, 0, 0, 6)
 			ui.Slot(c).Grow(1).MinWidth(4)
-			importLabel := state.wechatText2("Import export", "导入导出")
-			if wechatState.importing {
-				importLabel = state.wechatText2("Importing…", "导入中…")
+			syncLabel := state.wechatText2("Sync now", "一键同步")
+			if wechatState.exporting || wechatState.importing {
+				syncLabel = state.wechatText2("Syncing…", "同步中…")
 			}
-			importWidth := toolbarButtonWidth(c.Canvas(), importLabel, true)
-			state.declareButtonSized(c, hitWeChatImport, importLabel, iconFolderOpen, false, false, !wechatState.importing, toolbarFont, false).
-				Size(importWidth, 28)
+			syncWidth := toolbarButtonWidth(c.Canvas(), syncLabel, true)
+			state.declareButtonSized(c, hitWeChatSync, syncLabel, iconRefresh, true, false, !wechatState.exporting && !wechatState.importing, toolbarFont, false).
+				Size(syncWidth, 28)
+			// The reader's own account is configuration, not a name compiled into
+			// the program. The label says whether it is set so an unattributed
+			// export is something the reader can notice and fix.
+			selfLabel := state.wechatText2("My account", "我的账号")
+			if wechatState.selfWXID == "" {
+				selfLabel = state.wechatText2("Set my account", "设置我的账号")
+			}
+			selfWidth := toolbarButtonWidth(c.Canvas(), selfLabel, false)
+			state.declareButtonSized(c, hitWeChatSelfAccount, selfLabel, iconSettings, false, false, true, toolbarFont, false).
+				Size(selfWidth, 28)
 			refreshLabel := state.wechatText2("Refresh", "刷新")
 			refreshWidth := toolbarButtonWidth(c.Canvas(), refreshLabel, true)
-			state.declareButtonSized(c, hitWeChatRefresh, refreshLabel, iconRefresh, false, false, !wechatState.importing, toolbarFont, false).
+			state.declareButtonSized(c, hitWeChatRefresh, refreshLabel, iconRefresh, false, false, !wechatState.importing && !wechatState.exporting, toolbarFont, false).
 				Size(refreshWidth, 28)
 		})
 
@@ -67,6 +80,9 @@ func (state *State) declareWeChatWorkspace(c ui.C) {
 				statusColor = pal.danger
 			}
 			ui.Text(c, wechatState.status).FontSize(11).Color(statusColor).Height(22).Shrink(0).Ellipsis()
+		}
+		if wechatState.exporting {
+			state.declareWeChatExportProgress(c)
 		}
 		if wechatState.importing {
 			state.declareWeChatImportProgress(c)
@@ -153,6 +169,61 @@ func (state *State) declareWeChatImportProgress(c ui.C) {
 	})
 }
 
+func (state *State) declareWeChatExportProgress(c ui.C) {
+	wechatState := &state.wechat
+	label, detail := state.wechatExportLabel(wechatState.exportProgress)
+	done, total := wechatState.exportProgress.Done, wechatState.exportProgress.Total
+	fraction := float32(0)
+	if total > 0 {
+		fraction = float32(done) / float32(total)
+	}
+	if fraction > 1 {
+		fraction = 1
+	}
+	if fraction < 0 {
+		fraction = 0
+	}
+	ui.Row(c).Height(30).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
+		ui.Text(c, detail).FontSize(11).Color(state.pal.muted).Grow(1).MinWidth(0).Ellipsis()
+		ui.Row(c).Width(190).Height(6).Shrink(0).Radius(3).Background(state.pal.line).Children(func() {
+			width := float32(190) * fraction
+			if width > 0 && width < 2 {
+				width = 2
+			}
+			ui.Slot(c).Width(width).Height(6).Shrink(0).Radius(3).Background(state.pal.accent)
+		})
+		ui.Text(c, fmt.Sprintf("%s %d%%", label, int(fraction*100))).FontSize(10).Color(state.pal.muted).Shrink(0)
+	})
+}
+
+func (state *State) wechatExportLabel(progress wechatexport.Progress) (string, string) {
+	labels := map[string]string{
+		wechatexport.StageKeys:       state.wechatText2("Keys", "密钥"),
+		wechatexport.StageDecrypt:    state.wechatText2("Decrypt", "解密"),
+		wechatexport.StageArticles:   state.wechatText2("Articles", "文章"),
+		wechatexport.StageChats:      state.wechatText2("Chats", "聊天"),
+		wechatexport.StageMedia:      state.wechatText2("Media", "媒体"),
+		wechatexport.StageVoice:      state.wechatText2("Voice", "语音"),
+		wechatexport.StageDecode:     state.wechatText2("Decode", "解码"),
+		wechatexport.StageASR:        state.wechatText2("Transcribe", "转写"),
+		wechatexport.StageTranscript: state.wechatText2("Transcript", "文字稿"),
+		wechatexport.StageVerify:     state.wechatText2("Verify", "校验"),
+		wechatexport.StageDone:       state.wechatText2("Done", "完成"),
+	}
+	label := labels[progress.Stage]
+	if label == "" {
+		label = state.wechatText2("Preparing", "准备中")
+	}
+	detail := progress.Detail
+	if detail == "" {
+		detail = state.wechatText2("Working…", "正在处理…")
+	}
+	if progress.Total > 0 {
+		detail = fmt.Sprintf("%s · %d / %d", detail, progress.Done, progress.Total)
+	}
+	return label, detail
+}
+
 func (state *State) wechatImportLabel(progress wechat.ImportProgress) (string, string) {
 	switch progress.Phase {
 	case "articles":
@@ -162,7 +233,7 @@ func (state *State) wechatImportLabel(progress wechat.ImportProgress) (string, s
 		return state.wechatText2("Articles", "文章"), fmt.Sprintf(state.wechatText2("Reading %s · %d / %d", "读取 %s · %d / %d"), progress.Detail, progress.Done, progress.Total)
 	case "chat":
 		if progress.Reused {
-			return state.wechatText2("Chats current", "聊天已是最新"), state.wechatText2("Skipping unchanged chat export", "聊天导出未变化，跳过")
+			return state.wechatText2("Chats current", "聊天已是最新"), state.wechatText2("No new chat data", "聊天没有新数据，跳过")
 		}
 		return state.wechatText2("Chats", "聊天"), fmt.Sprintf(state.wechatText2("Reading %s · %d / %d", "读取 %s · %d / %d"), progress.Detail, progress.Done, progress.Total)
 	case "voice":
@@ -173,7 +244,7 @@ func (state *State) wechatImportLabel(progress wechat.ImportProgress) (string, s
 	case "done":
 		return state.wechatText2("Done", "完成"), state.wechatText2("Refreshing the page", "正在刷新页面")
 	}
-	return state.wechatText2("Preparing", "准备中"), state.wechatText2("Checking the export folder", "检查导出目录")
+	return state.wechatText2("Preparing", "准备中"), state.wechatText2("Checking the synced data folder", "检查同步数据目录")
 }
 
 func (state *State) wechatEmpty(c ui.C, icon uint8, text string) {
@@ -194,14 +265,14 @@ func (state *State) declareWeChatOverview(c ui.C) {
 				ui.Text(c, state.wechatText2("Building the local archive…", "正在建立本地档案…")).
 					FontSize(15).Weight(gfx.WeightSemibold).Color(pal.text).MarginSides(10, 0, 0, 0)
 				ui.Text(c, state.wechatText2("Progress is shown above; you can keep using the rest of Motty.",
-					"导入进度显示在页头上方，期间可以继续使用 Motty 的其他功能。")).
+					"同步进度显示在页头上方，期间可以继续使用 Motty 的其他功能。")).
 					FontSize(12).Color(pal.muted).MarginSides(4, 0, 0, 0).Ellipsis().MaxWidth(560)
 				return
 			}
 			ui.Text(c, state.wechatText2("No WeChat archive yet.", "还没有微信档案。")).
 				FontSize(15).Weight(gfx.WeightSemibold).Color(pal.text).MarginSides(10, 0, 0, 0)
-			ui.Text(c, state.wechatText2("Choose the folder that holds wechat-articles.json, chat-export and voice.",
-				"选择包含 wechat-articles.json、chat-export 和 voice 的导出目录。")).
+			ui.Text(c, state.wechatText2("Click Sync to pull articles, chats, voices and media from the local WeChat data. If the account folder is not found, set it once in Overview.",
+				"点击右上角「一键同步」，自动获取公众号、聊天、语音和媒体。若找不到账号目录，可在「概览」设置一次。")).
 				FontSize(12).Color(pal.muted).MarginSides(4, 0, 0, 0).Ellipsis().MaxWidth(560)
 		})
 		return
@@ -245,12 +316,23 @@ func (state *State) declareWeChatOverview(c ui.C) {
 			})
 		})
 		ui.Slot(c).Height(12).Shrink(0)
-		state.declareWeChatPanel(c, state.wechatText2("Archive source", "档案来源"), func() {
-			state.declareWeChatMetaLine(c, state.wechatText2("Export folder", "导出目录"), wechatState.overview.ExportDir)
-			state.declareWeChatMetaLine(c, state.wechatText2("Imported at", "导入时间"), wechatState.overview.ImportedAt)
-			state.declareWeChatMetaLine(c, state.wechatText2("Archive file", "档案文件"), state.wechatArchivePath())
-			ui.Text(c, state.wechatText2("The archive is a local read-only index. The exporter's decrypted databases and keys are not kept here.",
-				"档案库是本机只读索引，不保存导出器留下的解密数据库与密钥。")).
+		state.declareWeChatPanel(c, state.wechatText2("Sync and annotations", "同步与标注"), func() {
+			state.declareWeChatMetaLine(c, state.wechatText2("Synced data folder", "同步数据目录"), wechatState.overview.ExportDir)
+			state.declareWeChatMetaLine(c, state.wechatText2("Synced at", "同步时间"), wechatState.overview.ImportedAt)
+			state.declareWeChatMetaLine(c, state.wechatText2("Important articles", "重点文章"), fmt.Sprintf("%d", wechatState.overview.Starred))
+			state.declareWeChatMetaLine(c, state.wechatText2("Tags", "标签"), fmt.Sprintf(state.wechatText2("%d tags · %d articles", "%d 个标签 · %d 篇文章"), wechatState.overview.Tags, wechatState.overview.Tagged))
+			ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+				setSourceLabel := state.wechatText2("Set WeChat folder", "设置微信目录")
+				setSourceWidth := toolbarButtonWidth(c.Canvas(), setSourceLabel, false)
+				state.declareButtonSized(c, hitWeChatChooseSource, setSourceLabel, iconFolderOpen, false, false,
+					!wechatState.importing && !wechatState.exporting, toolbarFont, false).Size(setSourceWidth, 28)
+				importLabel := state.wechatText2("Import existing data", "导入已有数据")
+				importWidth := toolbarButtonWidth(c.Canvas(), importLabel, false)
+				state.declareButtonSized(c, hitWeChatImport, importLabel, iconFolderOpen, false, false,
+					!wechatState.importing && !wechatState.exporting, toolbarFont, false).Size(importWidth, 28)
+			})
+			ui.Text(c, state.wechatText2("Sync reads the local WeChat data automatically. Import is only for a folder produced by an earlier sync.",
+				"同步会自动读取本机微信数据；「导入已有数据」只用于载入之前同步生成的目录。")).
 				FontSize(11).Color(pal.muted).MarginSides(6, 0, 4, 0).Ellipsis()
 		})
 	})
@@ -325,8 +407,14 @@ func (state *State) declareWeChatChat(c ui.C) {
 					ui.Text(c, session.Name).FontSize(14).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis()
 					ui.Text(c, state.wechatSessionKind(session)).FontSize(10).Color(pal.muted).Ellipsis()
 				})
+				kindChoice := ui.Select(c, &wechatState.messageKind, wechatState.messageKinds, state.wechatMessageKindChoice).
+					Label(state.wechatText2("Type", "类型")).Width(112).Height(28).Shrink(0)
+				if kindChoice.Changed() {
+					state.rebuildWeChatMessageRows()
+				}
+				state.declareWeChatChip(c, hitWeChatOnlySelf, state.wechatText2("Only me", "只看我"), wechatState.messageOnlySelf)
 				ui.TextField(c, &wechatState.messageQuery, state.wechatText2("Search messages", "搜索消息"), state.wechatText2("Text, voice transcript, sender", "正文、语音转写、发送者"), ui.WithID(hitWeChatMessageSearch)).
-					Icon(lucideIcons[iconSearch]).Height(28).Width(300).Shrink(0)
+					Icon(lucideIcons[iconSearch]).Height(28).Width(260).Shrink(0)
 			})
 			ui.Slot(c).Height(1).Shrink(0).FillWidth().Background(pal.line)
 			if len(wechatState.messageRows) == 0 {
@@ -382,9 +470,9 @@ func (state *State) declareWeChatSessionRow(row ui.ListRow) {
 	if selected {
 		background = withAlpha(pal.accent, 0.12)
 	}
-	row.Element.Height(58).FillWidth().PadSides(8, 4, 6, 4).Radius(4).Background(background).
+	row.Element.Height(56).FillWidth().PadSides(6, 4, 6, 4).Radius(4).Background(background).
 		HitWith(row.ID, session.Name, gfx.HitOptions{Role: gfx.RoleMenuItem, Selected: selected}).Children(func() {
-		ui.Column(row.C).Grow(1).MinWidth(0).PadSides(5, 8, 4, 8).Children(func() {
+		ui.Column(row.C).Grow(1).MinWidth(0).PadSides(3, 8, 3, 10).Children(func() {
 			ui.Row(row.C).Height(19).Gap(6).Items(ui.Center).Children(func() {
 				ui.Text(row.C, session.Name).FontSize(12).Weight(gfx.WeightSemibold).Color(pal.text).Grow(1).MinWidth(0).Ellipsis()
 				ui.Text(row.C, wechatShortTime(session.LastTS)).FontSize(9).Color(pal.faint).Shrink(0)
@@ -394,7 +482,22 @@ func (state *State) declareWeChatSessionRow(row ui.ListRow) {
 				ui.Text(row.C, fmt.Sprintf("%d", session.MessageCount)).FontSize(9).Color(pal.faint).Shrink(0)
 			})
 		})
+		state.declareWeChatRowDivider(row.C, selected, 14, 12)
 	})
+}
+
+// declareWeChatRowDivider separates a list row from the one under it. Unselected
+// rows carry a hairline inset from both ends: enough to stop a long run of rows
+// from reading as one block, light enough not to compete with the text. The
+// selected row keeps the accent bar instead, because its own background already
+// sets it apart and a divider under it would cut the highlight in half.
+func (state *State) declareWeChatRowDivider(c ui.C, selected bool, left, right float32) {
+	pal := state.pal
+	if selected {
+		ui.Slot(c).Absolute().Left(0).Top(9).Bottom(9).Width(2).Radius(1).Background(pal.accent)
+		return
+	}
+	ui.Slot(c).Absolute().Left(left).Right(right).Bottom(0).Height(1).Background(pal.line)
 }
 
 func (state *State) declareWeChatMessageList(c ui.C) {
@@ -410,8 +513,18 @@ func (state *State) declareWeChatMessageRow(row ui.ListRow) {
 		return
 	}
 	message := wechatState.messages[wechatState.selectedSession][wechatState.messageRows[row.Index]]
+	dayLabel := ""
+	if row.Index == 0 || len(wechatState.messageRows) == 0 {
+		dayLabel = wechatMessageDay(message.TS)
+	} else {
+		previous := wechatState.messages[wechatState.selectedSession][wechatState.messageRows[row.Index-1]]
+		if wechatMessageDay(previous.TS) != wechatMessageDay(message.TS) {
+			dayLabel = wechatMessageDay(message.TS)
+		}
+	}
 	if message.Kind == "sys" {
-		row.Element.PadSides(8, 16, 8, 16).FillWidth().Children(func() {
+		row.Element.PadSides(8, 12, 8, 12).FillWidth().Children(func() {
+			state.declareWeChatDayLabel(row.C, dayLabel)
 			ui.Wrap(row.C, message.Text).FontSize(10).Color(pal.faint)
 		})
 		return
@@ -427,6 +540,7 @@ func (state *State) declareWeChatMessageRow(row ui.ListRow) {
 		border = pal.accent
 	}
 	row.Element.PadSides(5, 8, 5, 8).FillWidth().Children(func() {
+		state.declareWeChatDayLabel(row.C, dayLabel)
 		ui.Column(row.C).Grow(1).MinWidth(0).PadSides(9, 12, 9, 12).Radius(6).
 			Border(1, border).Background(bubble).Children(func() {
 			ui.Row(row.C).Height(18).Gap(8).Items(ui.Center).Children(func() {
@@ -462,6 +576,22 @@ func (state *State) declareWeChatMessageRow(row ui.ListRow) {
 				state.declareWeChatMediaLine(row.C, message)
 			}
 		})
+	})
+}
+
+func wechatMessageDay(ts int64) string {
+	if ts <= 0 {
+		return ""
+	}
+	return time.Unix(ts, 0).Local().Format("2006-01-02")
+}
+
+func (state *State) declareWeChatDayLabel(c ui.C, label string) {
+	if label == "" {
+		return
+	}
+	ui.Row(c).Height(24).FillWidth().Items(ui.Center).Justify(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
+		ui.Text(c, label).FontSize(9).Color(state.pal.faint)
 	})
 }
 
@@ -553,6 +683,49 @@ func (state *State) declareWeChatMediaLine(c ui.C, message wechat.Message) {
 	})
 }
 
+func (state *State) wechatMessageKindChoice(value string) string {
+	if value == "all" || value == "" {
+		return state.wechatText2("All types", "全部类型")
+	}
+	return wechatMessageKind(state, wechat.Message{Kind: value})
+}
+
+func weChatArticleSourceValues() []string {
+	values := make([]string, 0, len(weChatArticleSources))
+	for _, source := range weChatArticleSources {
+		values = append(values, source.value)
+	}
+	return values
+}
+
+func (state *State) wechatArticleSourceChoice(value string) string {
+	if value == "all" || value == "" {
+		return state.wechatText2("All sources", "全部来源")
+	}
+	return value
+}
+
+func (state *State) wechatArticleTagChoice(value string) string {
+	if value == "all" || value == "" {
+		return state.wechatText2("All tags", "全部标签")
+	}
+	return value
+}
+
+func (state *State) wechatArticleMonthChoice(value string) string {
+	if value == "all" || value == "" {
+		return state.wechatText2("All months", "全部月份")
+	}
+	return value
+}
+
+func (state *State) wechatArticleAccountChoice(value string) string {
+	if value == "all" || value == "" {
+		return state.wechatText2("All accounts", "全部公众号")
+	}
+	return value
+}
+
 func wechatMessageKind(state *State, message wechat.Message) string {
 	switch message.Kind {
 	case "text":
@@ -614,11 +787,29 @@ func (state *State) declareWeChatArticles(c ui.C) {
 	}
 	ui.Row(c).Height(34).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
 		ui.TextField(c, &wechatState.articleQuery, state.wechatText2("Search articles", "搜索文章"), state.wechatText2("Title or account", "标题或公众号"), ui.WithID(hitWeChatArticleSearch)).
-			Icon(lucideIcons[iconSearch]).Height(28).Width(300).Shrink(0)
-		for index, source := range weChatArticleSources {
-			state.declareWeChatChip(c, hitWeChatArticleSource.At(index), state.wechatText2(source.label, source.label), wechatState.articleSource == source.value)
+			Icon(lucideIcons[iconSearch]).Height(28).Width(260).Shrink(0)
+		sourceChoice := ui.Select(c, &wechatState.articleSource, weChatArticleSourceValues(), state.wechatArticleSourceChoice).
+			Label(state.wechatText2("Source", "来源")).Width(110).Height(28).Shrink(0)
+		if sourceChoice.Changed() {
+			state.rebuildWeChatArticleRows()
 		}
-		ui.Slot(c).Grow(1)
+		monthChoice := ui.Select(c, &wechatState.articleMonth, wechatState.articleMonths, state.wechatArticleMonthChoice).
+			Label(state.wechatText2("Month", "月份")).Width(112).Height(28).Shrink(0)
+		if monthChoice.Changed() {
+			state.rebuildWeChatArticleRows()
+		}
+		accountChoice := ui.Select(c, &wechatState.articleAccount, wechatState.articleAccounts, state.wechatArticleAccountChoice).
+			Label(state.wechatText2("Account", "公众号")).Width(136).Height(28).Shrink(0)
+		if accountChoice.Changed() {
+			state.rebuildWeChatArticleRows()
+		}
+		tagChoice := ui.Select(c, &wechatState.articleTag, wechatState.articleTags, state.wechatArticleTagChoice).
+			Label(state.wechatText2("Tag", "标签")).Width(126).Height(28).Shrink(0)
+		if tagChoice.Changed() {
+			state.rebuildWeChatArticleRows()
+		}
+		state.declareWeChatChip(c, hitWeChatArticleStar, state.wechatText2("Important", "重点"), wechatState.articleStarredOnly)
+		ui.Slot(c).Grow(1).MinWidth(4)
 		ui.Text(c, fmt.Sprintf(state.wechatText2("%d results", "%d 条结果"), len(wechatState.articleRows))).
 			FontSize(10).Color(pal.muted).Shrink(0)
 	})
@@ -680,7 +871,7 @@ func (state *State) declareWeChatArticleRow(row ui.ListRow) {
 	if article.ID == wechatState.selectedArticle {
 		background = withAlpha(pal.accent, 0.12)
 	}
-	row.Element.Height(48).FillWidth().PadSides(6, 12, 6, 12).Radius(4).Background(background).
+	row.Element.Height(52).FillWidth().PadSides(6, 12, 6, 12).Radius(4).Background(background).
 		HitWith(row.ID, article.Title, gfx.HitOptions{Role: gfx.RoleMenuItem, Selected: article.ID == wechatState.selectedArticle}).Children(func() {
 		ui.Column(row.C).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(row.C, article.Title).FontSize(12).Weight(gfx.WeightMedium).Color(pal.text).Height(20).Ellipsis()
@@ -690,12 +881,18 @@ func (state *State) declareWeChatArticleRow(row ui.ListRow) {
 			}
 			ui.Text(row.C, account).FontSize(10).Color(pal.muted).Height(17).Ellipsis()
 		})
+		if article.Starred {
+			ui.Text(row.C, state.wechatText2("Important", "重点")).FontSize(9).Weight(gfx.WeightMedium).
+				Color(pal.accent).Width(34).Shrink(0).Ellipsis()
+		}
 		ui.Text(row.C, article.Source).FontSize(9).Color(pal.muted).Width(80).Shrink(0).Ellipsis()
 		ui.Text(row.C, article.DisplayTime).FontSize(9).Color(pal.faint).Width(104).Shrink(0).Ellipsis()
+		state.declareWeChatRowDivider(row.C, article.ID == wechatState.selectedArticle, 12, 12)
 	})
 }
 
 func (state *State) declareWeChatArticlePreview(c ui.C, article wechat.Article) {
+	wechatState := &state.wechat
 	pal := state.pal
 	ui.Column(c).Width(wechatPreviewWidth).Shrink(0).MinHeight(0).FillHeight().
 		Border(1, pal.line).Radius(radius.control).Background(pal.surface).Children(func() {
@@ -712,6 +909,27 @@ func (state *State) declareWeChatArticlePreview(c ui.C, article wechat.Article) 
 				if article.YearMonth != "" {
 					ui.Text(c, article.YearMonth).FontSize(10).Color(pal.faint).Ellipsis()
 				}
+			})
+			ui.Row(c).Height(34).Gap(8).MarginSides(14, 8, 8, 14).Items(ui.Center).Children(func() {
+				starLabel := state.wechatText2("Mark important", "标为重点")
+				if article.Starred {
+					starLabel = state.wechatText2("Remove important mark", "取消重点")
+				}
+				starWidth := toolbarButtonWidth(c.Canvas(), starLabel, false)
+				state.declareButtonSized(c, hitWeChatStarToggle, starLabel, iconStar, false, false, true, toolbarFont, false).
+					Size(starWidth, 28)
+				ui.Text(c, state.wechatText2("Tags", "标签")).FontSize(10).Color(pal.muted).Shrink(0)
+				for index, name := range article.Tags {
+					state.declareWeChatChip(c, hitWeChatArticleTagRemove.At(index), name+" · "+state.wechatText2("remove", "移除"), false)
+				}
+			})
+			ui.Row(c).Height(34).Gap(8).MarginSides(0, 14, 8, 14).Items(ui.Center).Children(func() {
+				ui.TextField(c, &wechatState.tagInput, state.wechatText2("Add tag", "添加标签"), state.wechatText2("Tag name", "标签名"), ui.WithID(hitWeChatTagField)).
+					Height(28).Grow(1).MinWidth(0)
+				addLabel := state.wechatText2("Add", "添加")
+				addWidth := toolbarButtonWidth(c.Canvas(), addLabel, false)
+				state.declareButtonSized(c, hitWeChatAddTag, addLabel, iconPlus, false, false, true, toolbarFont, false).
+					Size(addWidth, 28)
 			})
 			ui.Slot(c).Height(1).Shrink(0).MarginSides(14, 14, 8, 14).Background(pal.line)
 			ui.Wrap(c, article.URL).FontSize(10).Color(pal.muted).MarginSides(0, 14, 10, 14)

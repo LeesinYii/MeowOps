@@ -11,6 +11,8 @@ import (
 
 func TestWorkspaceNavigationFollowsHostsWithoutTemplateCount(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The server pages this test names sit behind the first-level switch.
+	state.hiddenGroupNav = 0
 	state.templates = []WorkspaceTemplate{
 		mustWorkspaceTemplate(t, "Production", []string{"host_a"}, 1),
 		mustWorkspaceTemplate(t, "Database", []string{"host_b"}, 1),

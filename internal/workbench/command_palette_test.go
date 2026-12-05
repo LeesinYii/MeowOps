@@ -141,6 +141,11 @@ func TestCommandPaletteListsEverySidebarPage(t *testing.T) {
 	state.Click(hitCommandPalette)
 	palette := &state.commandPalette
 	for _, page := range sidebarPages {
+		// A page this build does not carry has no row, no button and no entry
+		// here either: the palette lists the pages the menu can show.
+		if !navPageAvailable(page.page) {
+			continue
+		}
 		label := state.navPageLabel(page.page)
 		listed := false
 		for _, entry := range palette.entries {

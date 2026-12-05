@@ -1,4 +1,4 @@
-.PHONY: dev run head gtk check test-dev race race-workbench race-heavy race-rest audit
+.PHONY: dev run head gtk wx wx-check wx-files check test-dev race race-workbench race-heavy race-rest audit
 
 RACE_PACKAGES = \
 	./cmd/motty \
@@ -73,6 +73,33 @@ run:
 # component gallery; the release build does not.
 head:
 	go build -tags vivahead,dev -o /tmp/motty-head ./cmd/motty
+
+# The WeChat assistant is personal, not part of the shipped build: every file it
+# owns is behind the wxhelper tag, so this target is the only one that compiles
+# it in. A release build that leaves the tag off has no page, no menu row and no
+# archive package.
+wx:
+	go build -tags wxhelper -o /tmp/motty-wx ./cmd/motty
+
+# The files the feature owns, one path per line: the list a public tree keeps out
+# of git (see docs/wechat-assistant.md). Kept here so it is regenerable.
+wx-files:
+	@printf '%s\n' \
+		internal/wechat \
+		internal/workbench/wechat.go \
+		internal/workbench/wechat_paint.go \
+		internal/workbench/wechat_media.go \
+		internal/workbench/wechat_build.go \
+		internal/workbench/wechat_media_test.go \
+		internal/workbench/wechat_present_test.go \
+		internal/workbench/wechat_stage1_screenshots_test.go \
+		internal/workbench/wechat_sync_test.go
+
+# Its tests, without the rest of the window's suite.
+wx-check:
+	go vet -tags wxhelper ./internal/wechat/... ./internal/workbench
+	go test -tags wxhelper ./internal/wechat/... -count=1
+	go test -tags wxhelper ./internal/workbench -run 'WeChat|wechat' -count=1
 
 # Viva's only GTK shell is GTK 3, selected by the upstream tag vivagtk; there
 # is no GTK 1 or 2 backend and the tag carries no version suffix. That shell is

@@ -1,4 +1,4 @@
-//go:build windows
+//go:build wxhelper && windows
 
 package workbench
 

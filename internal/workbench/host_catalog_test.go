@@ -60,6 +60,8 @@ func TestHostCatalogTreeFilterSelectionAndBatchMoveCompose(t *testing.T) {
 func TestHostTagsAndCompactIconEditPersistAndFilter(t *testing.T) {
 	options := testOptions(t)
 	state := newTestState(t, options)
+	// The window opens on the knowledge base; this test drives the hosts page.
+	state.setActiveSection(sectionHosts)
 	state.Click(hitHostList.At(int(state.hosts[0].ID)))
 	clickHostAction(state, hitEditHost)
 	state.editor.tags = text.Editor{}

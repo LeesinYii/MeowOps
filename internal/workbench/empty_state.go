@@ -75,6 +75,8 @@ func (state *State) declareCatalogSection(c ui.C) {
 		state.declareSystemToolsWorkspace(c)
 	case sectionWechat:
 		state.declareWeChatWorkspace(c)
+	case sectionWiki:
+		state.declareWikiWorkspace(c)
 	}
 }
 

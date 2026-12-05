@@ -461,6 +461,10 @@ var testHostKey = sshconn.HostKeyInfo{
 // openHost double-clicks the selected host, or the first one when nothing is
 // selected, as nothing is until the user picks a host.
 func openHost(state *State) {
+	// The window opens on the knowledge base now, and a pointer event is painted
+	// into whichever page is on show: the hosts list is not there to be hit
+	// until the hosts page is.
+	state.setActiveSection(sectionHosts)
 	id := state.selectedHostID
 	if id == 0 {
 		id = state.hosts[0].ID

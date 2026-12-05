@@ -65,22 +65,32 @@ var wechatHits = tree.Feature("wechat")
 var hitWeChat = tree.ID(shellHits, "wechat")
 
 var (
-	hitWeChatTabOverview = tree.ID(wechatHits, "tab-overview")
-	hitWeChatTabChat     = tree.ID(wechatHits, "tab-chat")
-	hitWeChatTabArticles = tree.ID(wechatHits, "tab-articles")
-	hitWeChatTabVoice    = tree.ID(wechatHits, "tab-voice")
-	hitWeChatTabSearch   = tree.ID(wechatHits, "tab-search")
-	hitWeChatImport      = tree.ID(wechatHits, "import")
-	hitWeChatRefresh     = tree.ID(wechatHits, "refresh")
-	hitWeChatOpenArticle = tree.ID(wechatHits, "open-article")
-	hitWeChatPlayVoice   = tree.ID(wechatHits, "play-voice")
-	hitWeChatStopVoice   = tree.ID(wechatHits, "stop-voice")
+	hitWeChatTabOverview  = tree.ID(wechatHits, "tab-overview")
+	hitWeChatTabChat      = tree.ID(wechatHits, "tab-chat")
+	hitWeChatTabArticles  = tree.ID(wechatHits, "tab-articles")
+	hitWeChatTabVoice     = tree.ID(wechatHits, "tab-voice")
+	hitWeChatTabSearch    = tree.ID(wechatHits, "tab-search")
+	hitWeChatOnlySelf     = tree.ID(wechatHits, "only-self")
+	hitWeChatImport       = tree.ID(wechatHits, "import")
+	hitWeChatSync         = tree.ID(wechatHits, "sync")
+	hitWeChatChooseSource = tree.ID(wechatHits, "choose-source")
+	hitWeChatSelfAccount  = tree.ID(wechatHits, "self-account")
+	hitWeChatExport       = tree.ID(wechatHits, "export")
+	hitWeChatRefresh      = tree.ID(wechatHits, "refresh")
+	hitWeChatOpenArticle  = tree.ID(wechatHits, "open-article")
+	hitWeChatArticleStar  = tree.ID(wechatHits, "article-star-filter")
+	hitWeChatStarToggle   = tree.ID(wechatHits, "article-star-toggle")
+	hitWeChatAddTag       = tree.ID(wechatHits, "article-add-tag")
+	hitWeChatTagField     = tree.ID(wechatHits, "article-tag-field")
+	hitWeChatPlayVoice    = tree.ID(wechatHits, "play-voice")
+	hitWeChatStopVoice    = tree.ID(wechatHits, "stop-voice")
 
-	hitWeChatSearchMessages = tree.Sub(wechatHits, tree.Name("search-message"))
-	hitWeChatSearchArticles = tree.Sub(wechatHits, tree.Name("search-article"))
-	hitWeChatSearchVoices   = tree.Sub(wechatHits, tree.Name("search-voice"))
-	hitWeChatArticleSource  = tree.Sub(wechatHits, tree.Name("article-source"))
-	hitWeChatMessageVoice   = tree.Sub(wechatHits, tree.Name("message-voice"))
+	hitWeChatSearchMessages   = tree.Sub(wechatHits, tree.Name("search-message"))
+	hitWeChatSearchArticles   = tree.Sub(wechatHits, tree.Name("search-article"))
+	hitWeChatSearchVoices     = tree.Sub(wechatHits, tree.Name("search-voice"))
+	hitWeChatArticleSource    = tree.Sub(wechatHits, tree.Name("article-source"))
+	hitWeChatArticleTagRemove = tree.Sub(wechatHits, tree.Name("article-remove-tag"))
+	hitWeChatMessageVoice     = tree.Sub(wechatHits, tree.Name("message-voice"))
 
 	hitWeChatSessionSearch = tree.ID(wechatHits, "session-search")
 	hitWeChatMessageSearch = tree.ID(wechatHits, "message-search")
@@ -188,4 +198,38 @@ func item(id gfx.ID) int {
 var (
 	dialogHits  = tree.Feature("dialog")
 	dialogScope = tree.ID(dialogHits, "scope")
+)
+
+// The knowledge base page: one first-level entry, its four controls and the two
+// lists it holds. Page rows and kind rows are list rows, so they need no
+// separate identities.
+var wikiHits = tree.Feature("wiki")
+var hitWiki = tree.ID(shellHits, "wiki")
+
+var (
+	hitWikiIngest  = tree.ID(wikiHits, "ingest")
+	hitWikiReindex = tree.ID(wikiHits, "reindex")
+	hitWikiCheck   = tree.ID(wikiHits, "check")
+	hitWikiRefresh = tree.ID(wikiHits, "refresh")
+	hitWikiPull    = tree.ID(wikiHits, "pull")
+	hitWikiKind    = tree.Sub(wikiHits, tree.Name("kind"))
+	hitWikiPage    = tree.Sub(wikiHits, tree.Name("page"))
+	// The landing page's own controls: the query box the window opens focused,
+	// the way back from the results, and the short recent list.
+	hitWikiQuery = tree.ID(wikiHits, "query")
+	hitWikiHome  = tree.ID(wikiHits, "home")
+	// hitWikiVoiceSetup is the button beside a missing recogniser. It is the
+	// only failure the reader can fix from where they are standing, so it is the
+	// only one that is a button rather than a sentence.
+	hitWikiVoiceSetup = tree.ID(wikiHits, "voice-setup")
+	hitWikiRecent     = tree.Sub(wikiHits, tree.Name("recent"))
+	// hitWikiRound starts a round of the growth loop. While one runs the same
+	// control stops it, because a round reads and writes for minutes and the
+	// only thing a reader wants in that time is a way out.
+	hitWikiRound = tree.ID(wikiHits, "round")
+	// hitWikiDrafts opens the pages the loop wrote but did not promote. They
+	// are kept out of the index and the search on purpose, so the only way to
+	// read one is the list that knows it is a draft.
+	hitWikiDrafts = tree.ID(wikiHits, "drafts")
+	hitWikiDraft  = tree.Sub(wikiHits, tree.Name("draft"))
 )

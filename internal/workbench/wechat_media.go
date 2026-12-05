@@ -1,3 +1,5 @@
+//go:build wxhelper
+
 package workbench
 
 import (

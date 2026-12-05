@@ -77,6 +77,9 @@ func hitByLabelSnapshot(hits []gfx.Hit, label string) (gfx.Hit, bool) {
 // the terminal it was over.
 func TestShellPageKeepsBarAndNavigationHits(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The window bar has to have a page under it, and this test measures the
+	// hosts page: the window itself opens on the knowledge base.
+	state.setActiveSection(sectionHosts)
 	canvas, _ := paintedTexts(state)
 	if state.chrome.windowPage == nil {
 		t.Fatal("the shell is not declared by a page")
@@ -149,6 +152,11 @@ func TestShellPageKeepsBarAndNavigationHits(t *testing.T) {
 
 func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The rail starts with the SSH group closed; this test asks what the window
+	// declares, so it opens every group the settings can close — and it asks
+	// on the hosts page, where those controls live.
+	state.hiddenGroupNav = 0
+	state.setActiveSection(sectionHosts)
 	canvas, texts := paintedTexts(state)
 
 	// "Session Logs" is a real page now, so its sidebar row is expected; a
@@ -163,10 +171,11 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	// for a feature.
 	wanted := map[gfx.ID]bool{
 		hitHosts: true, hitWorkspaces: true, hitKeychain: true, hitProxies: true, hitPortForwarding: true,
-		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitTerminalOnlyToggle: true, hitSearch: true, hitConnect: true,
+		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitHostsLocalTerminal: true, hitTerminalOnlyToggle: true, hitSearch: true, hitConnect: true,
 		hitNewFeatures: true, hitSystemTools: true, hitSidebarLayout: true,
 		hitAddHost: true, hitHostsLocalTerminal: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true,
 		hitGitHub: true,
+		hitWiki:   true,
 	}
 	// A development build also declares the component gallery.
 	for _, id := range devOnlyShellHits() {
@@ -606,6 +615,7 @@ func TestFieldTextHasTheSameSizeFocusedAndUnfocused(t *testing.T) {
 // a disabled one stays out of the Tab order they used to share.
 func TestPageDeclaredControlsKeepTheirHitSemantics(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	state.setActiveSection(sectionHosts)
 	canvas, _ := paintAt(state, gfx.Size{Width: 1400, Height: 900})
 
 	view, ok := canvasHit(canvas.Hits(), hitHostViewList)

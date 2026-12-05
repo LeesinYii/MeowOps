@@ -11,6 +11,8 @@ import (
 // the window bar, gives the rail's width back to the section, and moves back.
 func TestSidebarLayoutSwitchMovesTheMenuToTheBar(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The bar this test measures holds the server menu too.
+	state.hiddenGroupNav = 0
 	state.setLanguage(i18n.Chinese)
 	size := gfx.Size{Width: 1400, Height: 900}
 	paint := func() *gfx.Canvas {

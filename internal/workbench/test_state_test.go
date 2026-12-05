@@ -16,7 +16,22 @@ import (
 
 // newTestState is New for a test that may open the assistant's database: the
 // state is closed when the test ends, because Windows cannot delete an open file.
+//
+// Most tests drive the hosts page, so a window that opened on the product's own
+// default moves there. A window that restored a saved page keeps it: the fixture
+// may move the default, never a user's last position. The default itself is
+// asserted once, on buildTestState, in TestTheShippedWindowOpensOnTheKnowledgeBase.
 func newTestState(t testing.TB, options Options) *State {
+	t.Helper()
+	state := buildTestState(t, options)
+	if !state.restoredPage {
+		state.setActiveSection(sectionHosts)
+	}
+	return state
+}
+
+// buildTestState is the state itself, without the note above.
+func buildTestState(t testing.TB, options Options) *State {
 	t.Helper()
 	if options.KnownHostsPath == "" {
 		// Left empty, it and an empty StatePath default to the user's own Motty

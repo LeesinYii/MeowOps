@@ -1046,6 +1046,16 @@ func (state *State) setActiveSection(section uint8) {
 	}
 	returning := section == sectionTerminal && state.activeSection != sectionTerminal
 	state.activeSection = section
+	if section != sectionWiki {
+		// A recogniser is not a page: leaving the knowledge base must not let
+		// its answer land in the box after the reader has gone.
+		state.abandonWikiVoice()
+	} else {
+		// Arriving on the knowledge base puts the cursor in the search box: the
+		// page asks one question, and asking the reader to click the field
+		// first is asking them to point at the question before asking it.
+		state.wiki.wantFocus = true
+	}
 	if returning {
 		state.refreshReturnedLocalFiles()
 	}

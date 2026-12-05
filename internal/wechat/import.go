@@ -1,8 +1,12 @@
+//go:build wxhelper
+
 package wechat
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -207,6 +211,9 @@ func (a *Archive) ImportDirWithProgress(ctx context.Context, dir string, progres
 	if err := a.putMeta(ctx, "voice_source_dir", filepath.Join(dir, "voice")); err != nil {
 		return stats, err
 	}
+	if err := a.restoreAnnotations(ctx); err != nil {
+		return stats, err
+	}
 	counts, err := a.archiveCounts(ctx)
 	if err != nil {
 		return stats, err
@@ -222,10 +229,104 @@ func (a *Archive) clearArchive(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "voices", "articles", "sessions", "meta"} {
+	// User annotations are keyed by URL and moved aside before the imported
+	// rows are replaced. They are restored after the new import finishes.
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS annotation_backup`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE annotation_backup (
+		url TEXT PRIMARY KEY,
+		starred INTEGER NOT NULL DEFAULT 0,
+		tags TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO annotation_backup(url, starred, tags)
+		SELECT a.url, a.starred, COALESCE(GROUP_CONCAT(t.name, CHAR(31)), '')
+		FROM articles a
+		LEFT JOIN article_tags at ON at.article_id = a.id
+		LEFT JOIN tags t ON t.id = at.tag_id
+		WHERE a.url <> ''
+		GROUP BY a.id`); err != nil {
+		return err
+	}
+	for _, table := range []string{"article_tags", "messages", "voices", "articles", "sessions", "meta"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 			return err
 		}
+	}
+	return tx.Commit()
+}
+
+func (a *Archive) restoreAnnotations(ctx context.Context) error {
+	var count int
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'annotation_backup'`).Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		return nil
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT url, starred, tags FROM annotation_backup`)
+	if err != nil {
+		return err
+	}
+	type backup struct {
+		url     string
+		starred int
+		tags    string
+	}
+	var saved []backup
+	for rows.Next() {
+		var item backup
+		if err := rows.Scan(&item.url, &item.starred, &item.tags); err != nil {
+			rows.Close()
+			return err
+		}
+		saved = append(saved, item)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range saved {
+		var articleID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM articles WHERE url = ?`, item.url).Scan(&articleID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		if item.starred != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE articles SET starred = 1 WHERE id = ?`, articleID); err != nil {
+				return err
+			}
+		}
+		if item.tags == "" {
+			continue
+		}
+		for _, name := range strings.Split(item.tags, string(rune(31))) {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tags(name) VALUES(?)`, name); err != nil {
+				return err
+			}
+			var tagID int64
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM tags WHERE name = ?`, name).Scan(&tagID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO article_tags(article_id, tag_id) VALUES(?, ?)`, articleID, tagID); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE annotation_backup`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

@@ -76,6 +76,10 @@ func TestClosingSplitRestoresPopulatedTerminal(t *testing.T) {
 
 func TestManagementUsesSidebarAndTerminalUsesFullWorkspace(t *testing.T) {
 	state := newTestState(t, testOptions(t))
+	// The server pages this test names sit behind the first-level switch.
+	state.hiddenGroupNav = 0
+	// The window opens on the knowledge base; this test is about the hosts page.
+	state.Click(hitHosts)
 	size := gfx.Size{Width: 1200, Height: 800}
 	var management gfx.Canvas
 	state.Paint(&management, size)

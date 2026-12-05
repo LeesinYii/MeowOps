@@ -40,27 +40,43 @@ type savedState struct {
 	// Local Terminal row once the user has opened it there.
 	LocalShellsExpanded bool `json:"local_shells_expanded,omitempty"`
 
-	MonitorPanels              []monitoring.Panel      `json:"monitor_panels,omitempty"`
-	MonitorActive              string                  `json:"monitor_active,omitempty"`
-	Version                    int                     `json:"version"`
-	Language                   string                  `json:"language,omitempty"`
-	Theme                      string                  `json:"theme,omitempty"`
-	IconColor                  string                  `json:"icon_color,omitempty"`
-	TerminalTransparency       int                     `json:"terminal_transparency,omitempty"`
-	Corners                    string                  `json:"corners,omitempty"`
-	BackgroundOutputAlerts     bool                    `json:"background_output_alerts,omitempty"`
-	SystemToolsPinned          []string                `json:"system_tools_pinned,omitempty"`
-	SystemToolsView            string                  `json:"system_tools_view,omitempty"`
-	SystemToolsHideSystem      bool                    `json:"system_tools_hide_system,omitempty"`
-	SystemToolsRefreshSeconds  int                     `json:"system_tools_refresh_seconds,omitempty"`
-	SystemToolsTab             string                  `json:"system_tools_tab,omitempty"`
-	SystemToolsHistoryRange    string                  `json:"system_tools_history_range,omitempty"`
-	WeChatImportDir            string                  `json:"wechat_import_dir,omitempty"`
-	WeChatTab                  string                  `json:"wechat_tab,omitempty"`
-	TabOrientation             string                  `json:"tab_orientation,omitempty"`
-	TabDoubleClick             string                  `json:"tab_double_click,omitempty"`
-	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
-	HiddenNav                  []string                `json:"hidden_nav,omitempty"`
+	MonitorPanels             []monitoring.Panel `json:"monitor_panels,omitempty"`
+	MonitorActive             string             `json:"monitor_active,omitempty"`
+	Version                   int                `json:"version"`
+	Language                  string             `json:"language,omitempty"`
+	Theme                     string             `json:"theme,omitempty"`
+	IconColor                 string             `json:"icon_color,omitempty"`
+	TerminalTransparency      int                `json:"terminal_transparency,omitempty"`
+	Corners                   string             `json:"corners,omitempty"`
+	BackgroundOutputAlerts    bool               `json:"background_output_alerts,omitempty"`
+	SystemToolsPinned         []string           `json:"system_tools_pinned,omitempty"`
+	SystemToolsView           string             `json:"system_tools_view,omitempty"`
+	SystemToolsHideSystem     bool               `json:"system_tools_hide_system,omitempty"`
+	SystemToolsRefreshSeconds int                `json:"system_tools_refresh_seconds,omitempty"`
+	SystemToolsTab            string             `json:"system_tools_tab,omitempty"`
+	SystemToolsHistoryRange   string             `json:"system_tools_history_range,omitempty"`
+	WeChatImportDir           string             `json:"wechat_import_dir,omitempty"`
+	WeChatSelfWXID            string             `json:"wechat_self_wxid,omitempty"`
+	WeChatTab                 string             `json:"wechat_tab,omitempty"`
+	TabOrientation            string             `json:"tab_orientation,omitempty"`
+	TabDoubleClick            string             `json:"tab_double_click,omitempty"`
+	TabNumbers                bool               `json:"tab_numbers,omitempty"`
+	HiddenNav                 []string           `json:"hidden_nav,omitempty"`
+	HiddenNavGroups           []string           `json:"hidden_nav_groups,omitempty"`
+	// NavGroupsSet marks a state file written after the first-level menu got its
+	// own switches. A file without it predates them, so the load applies the
+	// fresh-menu default once instead of reading "no hidden groups" as a choice.
+	NavGroupsSet bool `json:"nav_groups_set,omitempty"`
+	// ASRCommand and ASRArgs name an external recogniser, for a machine that has
+	// whisper.cpp installed. ASRBaseURL names a service that answers the OpenAI
+	// transcription call, and ASRModel names the model that service should use.
+	// All of them are optional: voice search falls back to a provider from the
+	// AI settings whose address is known to accept recordings. The key for
+	// ASRBaseURL is in the vault, not here.
+	ASRCommand                 string                  `json:"asr_command,omitempty"`
+	ASRArgs                    []string                `json:"asr_args,omitempty"`
+	ASRBaseURL                 string                  `json:"asr_base_url,omitempty"`
+	ASRModel                   string                  `json:"asr_model,omitempty"`
 	SidebarLayout              string                  `json:"sidebar_layout,omitempty"`
 	NavOrder                   []string                `json:"nav_order,omitempty"`
 	TerminalOnly               bool                    `json:"terminal_only,omitempty"`
@@ -627,11 +643,18 @@ func (state *State) snapshot() savedState {
 		SystemToolsTab:             systemToolTabName(state.systemTools.tab),
 		SystemToolsHistoryRange:    systemToolHistoryRangeName(state.systemTools.historyRange),
 		WeChatImportDir:            state.wechat.importDir,
+		WeChatSelfWXID:             state.wechat.selfWXID,
 		WeChatTab:                  state.wechat.tab.name(),
 		TabOrientation:             state.tabOrientation.String(),
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabNumbers:                 state.tabNumbers,
 		HiddenNav:                  state.hiddenNav.savedKeys(),
+		HiddenNavGroups:            state.hiddenGroupNav.savedKeys(),
+		NavGroupsSet:               true,
+		ASRCommand:                 state.wiki.asrCommand,
+		ASRArgs:                    state.wiki.asrArgs,
+		ASRBaseURL:                 state.wiki.asrBaseURL,
+		ASRModel:                   state.wiki.asrModel,
 		SidebarLayout:              state.sidebarLayout.String(),
 		NavOrder:                   state.navOrderKeys(),
 		TerminalOnly:               state.terminalOnly,
@@ -1235,6 +1258,7 @@ func (state *State) restoreLocal(saved savedState) {
 	}
 	state.systemTools.historyRange = systemToolHistoryRangeFromString(saved.SystemToolsHistoryRange)
 	state.wechat.importDir = strings.TrimSpace(saved.WeChatImportDir)
+	state.wechat.selfWXID = strings.TrimSpace(saved.WeChatSelfWXID)
 	if tab, ok := wechatTabFromName(saved.WeChatTab); ok {
 		state.wechat.tab = tab
 	}
@@ -1242,6 +1266,15 @@ func (state *State) restoreLocal(saved savedState) {
 	state.tabDoubleClick = tabDoubleClickFromString(saved.TabDoubleClick)
 	state.setTabNumbers(saved.TabNumbers)
 	state.hiddenNav = hiddenNavPages(saved.HiddenNav)
+	if saved.NavGroupsSet {
+		state.hiddenGroupNav = hiddenNavGroups(saved.HiddenNavGroups)
+	} else {
+		state.hiddenGroupNav = defaultHiddenNavGroups()
+	}
+	state.wiki.asrCommand = saved.ASRCommand
+	state.wiki.asrArgs = saved.ASRArgs
+	state.wiki.asrBaseURL = saved.ASRBaseURL
+	state.wiki.asrModel = saved.ASRModel
 	state.sidebarLayout = sidebarMenuLayoutFromString(saved.SidebarLayout)
 	state.setNavOrder(saved.NavOrder)
 	state.setTerminalOnly(saved.TerminalOnly)
@@ -1564,8 +1597,15 @@ func (state *State) workspaceName() string {
 			return "shortcuts"
 		}
 		return "settings"
-	default:
+	case sectionHosts:
+		// Hosts is saved by name rather than left to the default: the default is
+		// now the knowledge base, and a reader who chose the hosts page last time
+		// means it.
 		return "hosts"
+	case sectionWiki:
+		return "wiki"
+	default:
+		return "wiki"
 	}
 }
 
@@ -1623,6 +1663,10 @@ func (state *State) restoreWorkspace(workspace string) {
 	if state.devRestoreWorkspace(workspace) {
 		return
 	}
+	// A saved page is one the user was on; an empty one is the product's
+	// choice. The distinction is invisible to the reader and decisive for a
+	// test fixture, which may move the default but must not move a user.
+	state.restoredPage = workspace != ""
 	switch workspace {
 	case "workspaces":
 		state.activeSection = sectionWorkspaces
@@ -1649,8 +1693,15 @@ func (state *State) restoreWorkspace(workspace string) {
 	case "shortcuts":
 		state.activeSection, state.settingsTab = sectionSettings, true
 		state.settingsCategory = settingsShortcuts
-	default:
+	case "hosts":
 		state.activeSection = sectionHosts
+	case "wiki":
+		state.activeSection = sectionWiki
+	default:
+		// A new state file has no page saved, and a file from a newer build may
+		// name a page this build does not have. Both open on the knowledge base,
+		// which is the page the window is for.
+		state.activeSection = sectionWiki
 	}
 }
 

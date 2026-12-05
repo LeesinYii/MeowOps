@@ -1,8 +1,10 @@
-// Package wechat keeps a local, read-only archive of a WeChat export.
-//
-// The package deliberately owns no WeChat process, key or decryption logic.
-// It imports the verified output of the external exporter into one SQLite
-// database that the workbench can query without touching the original data.
+//go:build wxhelper
+
+// Package wechat owns the local WeChat archive pipeline. The export subpackage
+// extracts keys from the running WeChat process, decrypts WCDB databases, and
+// rebuilds articles, chats, media and voices. This package imports those
+// artifacts into one SQLite database that the workbench can query without
+// touching the original data on every read.
 package wechat
 
 import (
@@ -63,6 +65,9 @@ type Overview struct {
 	VoiceLast    int64
 	UnknownNames int
 	Sources      SourceCounts
+	Starred      int
+	Tags         int
+	Tagged       int
 }
 
 // Session is one conversation.
@@ -112,6 +117,15 @@ type Article struct {
 	DisplayTime string
 	YearMonth   string
 	PublishDate string
+	Starred     bool
+	Tags        []string
+}
+
+// Tag is a user-owned label. Tags survive syncs; only annotations change.
+type Tag struct {
+	ID           int64
+	Name         string
+	ArticleCount int
 }
 
 // Voice is one archived voice clip and its transcript.
@@ -262,9 +276,28 @@ CREATE TABLE IF NOT EXISTS voices (
 );
 CREATE INDEX IF NOT EXISTS voices_ts ON voices(ts DESC);
 CREATE INDEX IF NOT EXISTS voices_session ON voices(session_id);
+CREATE TABLE IF NOT EXISTS tags (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS article_tags (
+	article_id INTEGER NOT NULL,
+	tag_id INTEGER NOT NULL,
+	PRIMARY KEY(article_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS article_tags_tag ON article_tags(tag_id);
 `
-	_, err := a.db.ExecContext(ctx, schema)
-	return err
+	if _, err := a.db.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	// Older archives predate annotations. Adding the column is idempotent and
+	// keeps an existing archive's articles and user data intact.
+	if _, err := a.db.ExecContext(ctx, `ALTER TABLE articles ADD COLUMN starred INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *Archive) meta(ctx context.Context, key string) string {
@@ -277,6 +310,117 @@ func (a *Archive) putMeta(ctx context.Context, key, value string) error {
 	_, err := a.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
+}
+
+// Meta reads a persisted archive setting, such as the WeChat source folder.
+func (a *Archive) Meta(ctx context.Context, key string) string {
+	return a.meta(ctx, key)
+}
+
+// PutMeta persists an archive setting.
+func (a *Archive) PutMeta(ctx context.Context, key, value string) error {
+	return a.putMeta(ctx, key, value)
+}
+
+// Tags lists all labels with their article counts, most used first.
+func (a *Archive) Tags(ctx context.Context) ([]Tag, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT t.id, t.name, COUNT(at.article_id)
+		FROM tags t LEFT JOIN article_tags at ON at.tag_id = t.id
+		GROUP BY t.id, t.name ORDER BY COUNT(at.article_id) DESC, t.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Tag
+	for rows.Next() {
+		var tag Tag
+		if err := rows.Scan(&tag.ID, &tag.Name, &tag.ArticleCount); err != nil {
+			return nil, err
+		}
+		out = append(out, tag)
+	}
+	return out, rows.Err()
+}
+
+// CreateTag adds a label or returns the existing one with the same name.
+func (a *Archive) CreateTag(ctx context.Context, name string) (Tag, error) {
+	name = strings.TrimSpace(name)
+	var tag Tag
+	if name == "" {
+		return tag, errors.New("wechat: empty tag name")
+	}
+	err := a.db.QueryRowContext(ctx, `SELECT id, name FROM tags WHERE name = ?`, name).Scan(&tag.ID, &tag.Name)
+	if err == nil {
+		return tag, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return tag, err
+	}
+	result, err := a.db.ExecContext(ctx, `INSERT INTO tags(name) VALUES(?)`, name)
+	if err != nil {
+		return tag, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return tag, err
+	}
+	return Tag{ID: id, Name: name}, nil
+}
+
+// DeleteTag removes a label and all of its article links.
+func (a *Archive) DeleteTag(ctx context.Context, id int64) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM article_tags WHERE tag_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetArticleStar marks an article as important, or clears that mark.
+func (a *Archive) SetArticleStar(ctx context.Context, articleID int64, starred bool) error {
+	value := 0
+	if starred {
+		value = 1
+	}
+	_, err := a.db.ExecContext(ctx, `UPDATE articles SET starred = ? WHERE id = ?`, value, articleID)
+	return err
+}
+
+// SetArticleTag attaches or detaches a label on one article.
+func (a *Archive) SetArticleTag(ctx context.Context, articleID, tagID int64, enabled bool) error {
+	if enabled {
+		_, err := a.db.ExecContext(ctx, `INSERT OR IGNORE INTO article_tags(article_id, tag_id) VALUES(?, ?)`, articleID, tagID)
+		return err
+	}
+	_, err := a.db.ExecContext(ctx, `DELETE FROM article_tags WHERE article_id = ? AND tag_id = ?`, articleID, tagID)
+	return err
+}
+
+// ArticleTagMap returns every article's labels in one query.
+func (a *Archive) ArticleTagMap(ctx context.Context) (map[int64][]string, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT at.article_id, t.name FROM article_tags at
+		JOIN tags t ON t.id = at.tag_id ORDER BY t.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var articleID int64
+		var name string
+		if err := rows.Scan(&articleID, &name); err != nil {
+			return nil, err
+		}
+		out[articleID] = append(out[articleID], name)
+	}
+	return out, rows.Err()
 }
 
 // Overview returns the overview page's aggregate.
@@ -299,6 +443,9 @@ func (a *Archive) Overview(ctx context.Context) (Overview, error) {
 		{`SELECT COUNT(*) FROM messages WHERE kind = 'video'`, &out.Videos},
 		{`SELECT COUNT(*) FROM messages WHERE kind = 'video' AND media_local = 1`, &out.VideosLocal},
 		{`SELECT COUNT(*) FROM articles WHERE account = ''`, &out.UnknownNames},
+		{`SELECT COUNT(*) FROM articles WHERE starred = 1`, &out.Starred},
+		{`SELECT COUNT(*) FROM tags`, &out.Tags},
+		{`SELECT COUNT(DISTINCT article_id) FROM article_tags`, &out.Tagged},
 	}
 	for _, count := range counts {
 		if err := a.db.QueryRowContext(ctx, count.query).Scan(count.into); err != nil {
@@ -434,7 +581,7 @@ func (a *Archive) Articles(ctx context.Context, query, source string, limit int)
 	}
 	args = append(args, limit)
 	rows, err := a.db.QueryContext(ctx, `SELECT id, title, url, account, account_id, ts, source, collected_ts,
-		display_time, year_month, publish_date FROM articles`+clause+` ORDER BY ts DESC, id DESC LIMIT ?`, args...)
+		display_time, year_month, publish_date, starred FROM articles`+clause+` ORDER BY ts DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -442,10 +589,12 @@ func (a *Archive) Articles(ctx context.Context, query, source string, limit int)
 	var out []Article
 	for rows.Next() {
 		var a Article
+		var starred int
 		if err := rows.Scan(&a.ID, &a.Title, &a.URL, &a.Account, &a.AccountID, &a.TS, &a.Source,
-			&a.CollectedTS, &a.DisplayTime, &a.YearMonth, &a.PublishDate); err != nil {
+			&a.CollectedTS, &a.DisplayTime, &a.YearMonth, &a.PublishDate, &starred); err != nil {
 			return nil, 0, err
 		}
+		a.Starred = starred != 0
 		out = append(out, a)
 	}
 	return out, total, rows.Err()
@@ -454,10 +603,12 @@ func (a *Archive) Articles(ctx context.Context, query, source string, limit int)
 // Article is one article by id.
 func (a *Archive) Article(ctx context.Context, id int64) (Article, error) {
 	var art Article
+	var starred int
 	err := a.db.QueryRowContext(ctx, `SELECT id, title, url, account, account_id, ts, source, collected_ts,
-		display_time, year_month, publish_date FROM articles WHERE id = ?`, id).Scan(&art.ID, &art.Title, &art.URL,
+		display_time, year_month, publish_date, starred FROM articles WHERE id = ?`, id).Scan(&art.ID, &art.Title, &art.URL,
 		&art.Account, &art.AccountID, &art.TS, &art.Source, &art.CollectedTS, &art.DisplayTime,
-		&art.YearMonth, &art.PublishDate)
+		&art.YearMonth, &art.PublishDate, &starred)
+	art.Starred = starred != 0
 	return art, err
 }
 

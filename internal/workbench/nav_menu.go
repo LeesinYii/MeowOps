@@ -28,7 +28,7 @@ type sidebarMenu struct {
 // is not folded away, its second-level pages.
 func (state *State) declareNavigationGroup(c ui.C, group *sidebarGroup, index int) {
 	if !group.container {
-		if state.hiddenNav.has(group.page) || !navPageAvailable(group.page) {
+		if !state.navGroupShown(group) {
 			return
 		}
 		state.navigationItem(c, group.id, group.icon, state.navGroupLabel(group), state.navGroupActive(group), 4)
